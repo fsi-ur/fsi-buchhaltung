@@ -318,11 +318,22 @@
 
             <!-- Read view: just what's needed to scan the board -->
             <template v-if="editingTaskId !== task.id">
-              <p
-                v-if="task.description"
-                class="mt-0.5 line-clamp-2 whitespace-pre-line break-words text-xs text-base-600"
-                :title="task.description"
-              >{{ task.description }}</p>
+              <template v-if="task.description">
+                <p
+                  :ref="element => description.observe(task.id, element as Element | null)"
+                  class="mt-0.5 whitespace-pre-line break-words text-xs text-base-600"
+                  :class="description.isExpanded(task.id) ? 'block' : 'line-clamp-2'"
+                >{{ task.description }}</p>
+                <button
+                  v-if="description.hasExpander(task.id)"
+                  type="button"
+                  class="text-[0.7rem] font-medium text-base-500 hover:underline cursor-pointer"
+                  :aria-expanded="description.isExpanded(task.id)"
+                  @click="description.toggle(task.id)"
+                >
+                  {{ description.isExpanded(task.id) ? t('actions.showLess') : t('actions.showMore') }}
+                </button>
+              </template>
 
               <div class="mt-1.5 flex flex-wrap items-center gap-1">
                 <span
@@ -749,6 +760,9 @@ const editingTaskId = ref<number | null>(null)
 const canEditTask = computed(() => props.canManage !== false && !props.disabled)
 
 watch(canEditTask, (allowed) => { if (!allowed) stopEditing() })
+
+/** Read-view descriptions are clamped to two lines, with an expander when they are cut off. */
+const description = useClampedText<number>()
 
 /** The card as it was when editing started — "cancel" puts it back. */
 let editSnapshot: EventPlanningTask | null = null

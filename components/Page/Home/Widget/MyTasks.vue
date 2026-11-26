@@ -60,55 +60,67 @@
             </button>
 
             <!-- Title + context -->
-            <button
-              type="button"
-              class="group min-w-0 flex-1 text-left"
-              :class="canOpen(task) ? 'cursor-pointer' : 'cursor-default'"
-              :disabled="!canOpen(task)"
-              @click="openTask(task)"
-            >
-              <span class="flex items-start justify-between gap-2">
-                <span class="min-w-0 truncate font-medium text-base-900" :class="{ 'group-hover:underline': canOpen(task) }">
-                  {{ task.title }}
+            <div class="min-w-0 flex-1">
+              <button
+                type="button"
+                class="group w-full min-w-0 text-left"
+                :class="canOpen(task) ? 'cursor-pointer' : 'cursor-default'"
+                :disabled="!canOpen(task)"
+                @click="openTask(task)"
+              >
+                <span class="flex items-start justify-between gap-2">
+                  <span class="min-w-0 truncate font-medium text-base-900" :class="{ 'group-hover:underline': canOpen(task) }">
+                    {{ task.title }}
+                  </span>
+                  <span class="mt-0.5 flex shrink-0 items-center gap-1 text-xs" :class="urgencyTextClass(task)">
+                    <Icon :name="urgencyOf(task) === 'overdue' ? 'material-symbols:warning-rounded' : 'material-symbols:event-upcoming-rounded'" class="text-sm" />
+                    {{ deadlineLabel(task) }}
+                  </span>
                 </span>
-                <span class="mt-0.5 flex shrink-0 items-center gap-1 text-xs" :class="urgencyTextClass(task)">
-                  <Icon :name="urgencyOf(task) === 'overdue' ? 'material-symbols:warning-rounded' : 'material-symbols:event-upcoming-rounded'" class="text-sm" />
-                  {{ deadlineLabel(task) }}
-                </span>
-              </span>
-
-              <span
-                v-if="task.description"
-                class="mt-0.5 line-clamp-2 whitespace-pre-line break-words text-xs text-base-600"
-                :title="task.description"
-              >{{ task.description }}</span>
-
-              <span class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-base-500">
-                <span class="min-w-0 truncate">{{ task.eventName }}</span>
+  
                 <span
-                  v-if="task.status === 'in_progress'"
-                  class="rounded-full bg-info-100 px-1.5 py-px text-[11px] font-medium text-info-700"
-                >
-                  {{ t('event.planning.taskStatus.inProgress') }}
+                  v-if="task.description"
+                  :ref="element => description.observe(task.id, element as Element | null)"
+                  class="mt-0.5 whitespace-pre-line break-words text-xs text-base-600"
+                  :class="description.isExpanded(task.id) ? 'block' : 'line-clamp-2'"
+                >{{ task.description }}</span>
+  
+                <span class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-base-500">
+                  <span class="min-w-0 truncate">{{ task.eventName }}</span>
+                  <span
+                    v-if="task.status === 'in_progress'"
+                    class="rounded-full bg-info-100 px-1.5 py-px text-[11px] font-medium text-info-700"
+                  >
+                    {{ t('event.planning.taskStatus.inProgress') }}
+                  </span>
+                  <span
+                    v-if="!task.assignedDirectly && task.viaSubdivisions.length"
+                    class="inline-flex items-center gap-0.5 text-base-400"
+                    :title="task.viaSubdivisions.map(s => s.name).join(', ')"
+                  >
+                    <Icon name="material-symbols:groups-rounded" class="text-sm" />
+                    {{ t('home.widgets.myTasks.via', { name: task.viaSubdivisions.map(s => s.code).join(', ') }) }}
+                  </span>
+                  <span
+                    v-if="task.checklistProgress?.total"
+                    class="inline-flex items-center gap-0.5 text-info-600"
+                    :title="t('event.planning.checklistControlled')"
+                  >
+                    <Icon name="material-symbols:checklist-rounded" class="text-sm" />
+                    {{ task.checklistProgress.done }}/{{ task.checklistProgress.total }}
+                  </span>
                 </span>
-                <span
-                  v-if="!task.assignedDirectly && task.viaSubdivisions.length"
-                  class="inline-flex items-center gap-0.5 text-base-400"
-                  :title="task.viaSubdivisions.map(s => s.name).join(', ')"
-                >
-                  <Icon name="material-symbols:groups-rounded" class="text-sm" />
-                  {{ t('home.widgets.myTasks.via', { name: task.viaSubdivisions.map(s => s.code).join(', ') }) }}
-                </span>
-                <span
-                  v-if="task.checklistProgress?.total"
-                  class="inline-flex items-center gap-0.5 text-info-600"
-                  :title="t('event.planning.checklistControlled')"
-                >
-                  <Icon name="material-symbols:checklist-rounded" class="text-sm" />
-                  {{ task.checklistProgress.done }}/{{ task.checklistProgress.total }}
-                </span>
-              </span>
-            </button>
+              </button>
+              <button
+                v-if="task.description && description.hasExpander(task.id)"
+                type="button"
+                class="mt-0.5 text-[11px] font-medium text-base-500 hover:underline cursor-pointer"
+                :aria-expanded="description.isExpanded(task.id)"
+                @click="description.toggle(task.id)"
+              >
+                {{ description.isExpanded(task.id) ? t('actions.showLess') : t('actions.showMore') }}
+              </button>
+            </div>
 
             <Icon
               v-if="canOpen(task)"
@@ -184,6 +196,8 @@ const loadedOnce = ref(false)
 const tasks = ref<MyEventTask[]>([])
 const expanded = ref(false)
 const statusMenuId = ref<number | null>(null)
+/** Descriptions are clamped to two lines, with an expander when they are cut off. */
+const description = useClampedText<number>()
 const savingId = ref<number | null>(null)
 const completingId = ref<number | null>(null)
 const { nowLocal } = useAppTimeZone()
