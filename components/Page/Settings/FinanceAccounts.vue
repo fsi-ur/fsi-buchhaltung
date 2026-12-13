@@ -104,7 +104,7 @@
     <template v-if="editingItem.account_type === 'bank'">
       <div class="field">
         <label>{{ t('settings.financeAccounts.iban') }}</label>
-        <input v-model="editingItem.iban" class="input font-mono" autocomplete="off" />
+        <CommonIbanInput v-model="editingItem.iban" class="font-mono" />
       </div>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div class="field">
@@ -183,6 +183,7 @@
 import { useI18n } from '~/composables/useI18n'
 import { useToast } from '~/composables/useToast'
 import { useFinanceAccounts } from '~/composables/useFinanceAccounts'
+import { formatIban } from '~/shared/iban'
 import type { AdvancedTableColumn } from '~/composables/useAdvancedTable'
 import type { GetFinanceAccountsResponse } from '~/server/api/settings/finance-accounts.get'
 import type { FinanceAccountSettingsRow, SaveFinanceAccountBody } from '~/types/financeAccount'
@@ -202,10 +203,6 @@ const error = ref('')
 const editingItem = ref<SaveFinanceAccountBody | null>(null)
 /** The edited account is the default: it cannot be switched off here, only replaced by another. */
 const currentIsDefault = computed(() => Boolean(editingItem.value?.id && items.value.find(item => item.id === editingItem.value?.id)?.is_default))
-
-function formatIban(iban: string | null) {
-  return iban ? iban.replace(/(.{4})/g, '$1 ').trim() : ''
-}
 
 const columns = computed<AdvancedTableColumn<FinanceAccountSettingsRow>[]>(() => ([
   {

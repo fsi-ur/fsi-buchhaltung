@@ -4,6 +4,7 @@ import { MAX_RECORD_POSITIONS, TOO_MANY_POSITIONS } from '~/server/utils/api/lim
 import type { CreateReimbursementBody } from '~/types/reimbursement'
 import { ReceiptStatus } from '~/types/receipt'
 import { isLocalDate } from '~/shared/time'
+import { INVALID_IBAN, isAcceptableIban, normalizeIban } from '~/shared/iban'
 import { BANK_FEATURES_DISABLED, hasActiveFinanceAccount, validateBookableAccount } from '~/server/utils/financeAccounts'
 
 /**
@@ -40,7 +41,8 @@ export function statusFromReimbursement(reimbursement: CreateReimbursementBody):
   return ReceiptStatus.Draft
 }
 
-export function validateReimbursementBody(reimbursement: CreateReimbursementBody) {
+/** `paidIban`: the IBAN an already paid bank reimbursement was transferred to; it may stay as it is. */
+export function validateReimbursementBody(reimbursement: CreateReimbursementBody, paidIban: string | null = null) {
   if (!reimbursement.paid_by || !reimbursement.submitted_at || !Array.isArray(reimbursement.positions) || !reimbursement.positions.length) {
     return 'Missing required reimbursement fields'
   }
@@ -50,7 +52,8 @@ export function validateReimbursementBody(reimbursement: CreateReimbursementBody
   }
   if (!reimbursement.cash) {
     if (!reimbursement.bankname?.trim()) return 'bankname is required when cash is false'
-    if (!reimbursement.iban?.trim()) return 'iban is required when cash is false'
+    if (!normalizeIban(reimbursement.iban)) return 'iban is required when cash is false'
+    if (!isAcceptableIban(reimbursement.iban, paidIban)) return INVALID_IBAN
   }
   if (reimbursement.positions.some(position => !position.receipt_id)) {
     return 'Each reimbursement position requires a receipt id'

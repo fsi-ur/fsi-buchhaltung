@@ -68,7 +68,7 @@
           <div class="grid grid-cols-2 gap-3">
             <div class="field">
               <label>{{ t('reimbursement.iban') }}</label>
-              <input v-model="form.iban" class="input" />
+              <CommonIbanInput v-model="form.iban" :stored-iban="modelValue.iban" />
             </div>
 
             <div class="field">
@@ -128,6 +128,8 @@
 
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useToast } from '~/composables/useToast'
+import { isAcceptableIban } from '~/shared/iban'
 import type { Company, UpdateCompanyBody } from '~/types/company'
 
 const props = defineProps<{
@@ -141,6 +143,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const toast = useToast()
 const isSaving = ref(false)
 
 const form = reactive<UpdateCompanyBody>({
@@ -188,6 +191,10 @@ function updateModelValueFromForm() {
 
 async function save() {
   if (isSaving.value) return
+  if (!isAcceptableIban(form.iban, props.modelValue.iban)) {
+    toast.error(t('common.invalidIban'))
+    return
+  }
 
   isSaving.value = true
   try {
@@ -195,8 +202,14 @@ async function save() {
       method: 'PUT',
       body: form
     })
-    if (res.ok) updateModelValueFromForm()
+    if (!res.ok) {
+      toast.error(res.error || t('company.saveFailed'))
+      return
+    }
+    updateModelValueFromForm()
     emit('save')
+  } catch {
+    toast.error(t('company.saveFailed'))
   } finally {
     isSaving.value = false
   }

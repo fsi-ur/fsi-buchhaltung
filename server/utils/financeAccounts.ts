@@ -1,5 +1,6 @@
 import type * as mariadb from 'mariadb'
 import { query } from '~/server/utils/db'
+import { INVALID_IBAN, isValidIban, normalizeIban } from '~/shared/iban'
 import type {
   FinanceAccountOption,
   FinanceAccountRow,
@@ -27,28 +28,6 @@ const ACCOUNT_COLUMNS = `id, name, account_type, account_holder, iban, bic, bank
 function optionalString(value: unknown, maxLength: number) {
   const normalized = String(value ?? '').trim()
   return normalized ? normalized.slice(0, maxLength) : null
-}
-
-export function normalizeIban(value: unknown) {
-  const normalized = String(value ?? '').replace(/\s+/g, '').toUpperCase()
-  return normalized || null
-}
-
-/** ISO 13616 check: country code, check digits, alphanumeric BBAN, mod 97 == 1. */
-export function isValidIban(iban: string) {
-  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)) return false
-  const rearranged = `${iban.slice(4)}${iban.slice(0, 4)}`
-  let remainder = 0
-  for (const char of rearranged) {
-    const digits = /\d/.test(char) ? char : String(char.charCodeAt(0) - 55)
-    for (const digit of digits) remainder = (remainder * 10 + Number(digit)) % 97
-  }
-  return remainder === 1
-}
-
-export function formatIban(iban: string | null) {
-  if (!iban) return ''
-  return iban.replace(/(.{4})/g, '$1 ').trim()
 }
 
 export function mapFinanceAccountRow(row: any): FinanceAccountRow {
@@ -216,7 +195,7 @@ export function validateFinanceAccountBody(body: NormalizedFinanceAccountBody) {
   if (body.name.length > 127) return 'Der Name darf höchstens 127 Zeichen lang sein.'
   if (body.account_type === 'bank') {
     if (!body.iban) return 'Ein Bankkonto braucht eine IBAN.'
-    if (!isValidIban(body.iban)) return 'Die IBAN ist ungültig.'
+    if (!isValidIban(body.iban)) return INVALID_IBAN
   }
   if (body.is_default && !body.iban) return 'Nur ein Konto mit IBAN kann das Standardkonto sein.'
   return null

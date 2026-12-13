@@ -47,7 +47,7 @@
 
         <div>
           <label class="text-sm font-medium text-base-600">{{ t('reimbursement.iban') }}</label>
-          <input v-model="form.iban" class="input" :disabled="disabled || form.cash">
+          <CommonIbanInput v-model="form.iban" :stored-iban="paidIban" :disabled="disabled || form.cash" />
         </div>
 
         <div>
@@ -251,6 +251,7 @@
 <script setup lang="ts">
 import type { SearchSelectOption } from '~/components/Common/SearchSelect.vue'
 import { useI18n } from '~/composables/useI18n'
+import { isAcceptableIban, normalizeIban } from '~/shared/iban'
 import { useLocaleFormatters } from '~/composables/useLocaleFormatters'
 import type { Receipt, ReceiptRow } from '~/types/receipt'
 import type { CreateReimbursementBody, ReimbursementBankConfirmation } from '~/types/reimbursement'
@@ -275,6 +276,8 @@ const props = defineProps<{
   canEditReceipt?: boolean
   canViewReceipt?: boolean
   externalValidationErrors?: string[]
+  /** IBAN of an already paid bank reimbursement; may stay as it is even if invalid. */
+  paidIban?: string | null
   /** Set once a bank statement confirmed the payout */
   bankConfirmation?: ReimbursementBankConfirmation | null
 }>()
@@ -334,7 +337,8 @@ const validationErrors = computed(() => {
   if (!props.hasFile) errors.push(t('reimbursement.required.file'))
   if (!form.value.cash) {
     if (!form.value.bankname?.trim()) errors.push(t('reimbursement.required.bankname'))
-    if (!form.value.iban?.trim()) errors.push(t('reimbursement.required.iban'))
+    if (!normalizeIban(form.value.iban)) errors.push(t('reimbursement.required.iban'))
+    else if (!isAcceptableIban(form.value.iban, props.paidIban)) errors.push(t('common.invalidIban'))
     if (form.value.disbursed_at && !form.value.paid_from_account_id) errors.push(t('reimbursement.required.paidFromAccount'))
   }
 

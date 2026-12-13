@@ -4,6 +4,7 @@ import { normalizeBigInt } from '~/server/utils/normalize'
 import { requirePermission } from '~/server/utils/api/guards'
 import type { CreateCompanyBody } from '~/types/company'
 import { internalError } from '~/server/utils/api/errors'
+import { INVALID_IBAN, isAcceptableIban, normalizeIban } from '~/shared/iban'
 
 interface CreateCompanySuccess {
   ok: true
@@ -27,7 +28,9 @@ export default defineEventHandler(async (event): Promise<CreateCompanyResponse> 
 
   const body = await readBody<CreateCompanyBody>(event)
   if (!body.name) return { ok: false, error: 'Missing fields' }
-  const { name, street, postal_code, city, country, iban, bic, bankname, vat_id, email, phone, notes } = body
+  const { name, street, postal_code, city, country, bic, bankname, vat_id, email, phone, notes } = body
+  if (!isAcceptableIban(body.iban)) return { ok: false, error: INVALID_IBAN }
+  const iban = normalizeIban(body.iban)
 
   try {
     const res = await withAuditTransaction(current.user, async (conn) => query(

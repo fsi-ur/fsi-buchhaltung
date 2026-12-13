@@ -4,6 +4,7 @@ import { requirePermission } from '~/server/utils/api/guards'
 import { getNumericRouteParam } from '~/server/utils/api/request'
 import type { CompanyRow, UpdateCompanyBody } from '~/types/company'
 import { internalError } from '~/server/utils/api/errors'
+import { INVALID_IBAN, isAcceptableIban, normalizeIban } from '~/shared/iban'
 
 interface UpdateCompanySuccess {
   ok: true
@@ -40,6 +41,8 @@ export default defineEventHandler(async (event): Promise<UpdateCompanyResponse> 
       )
 
       if (!existingRows.length) return { ok: false, error: 'No matching companies in database' }
+      if (!isAcceptableIban(updated.iban, existingRows[0]!.iban)) return { ok: false, error: INVALID_IBAN }
+
       await query(
         `UPDATE companies
         SET
@@ -64,7 +67,7 @@ export default defineEventHandler(async (event): Promise<UpdateCompanyResponse> 
           updated.postal_code || null,
           updated.city || null,
           updated.country || null,
-          updated.iban || null,
+          normalizeIban(updated.iban),
           updated.bic || null,
           updated.bankname || null,
           updated.vat_id || null,

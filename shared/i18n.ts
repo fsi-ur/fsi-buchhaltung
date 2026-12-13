@@ -153,6 +153,7 @@ export const messages = {
       openEnded: 'offen',
       notAvailable: '-',
       validationBlocked: 'Speichern derzeit nicht möglich:',
+      invalidIban: 'Die IBAN ist ungültig. Bitte prüfe Länderkennung, Länge und Ziffern.',
       notAuthorized: 'Nicht berechtigt.',
       positionAssignmentInvalidRange: '{label}: Enddatum darf nicht vor dem Beginndatum liegen.',
       positionAssignmentOverlap: '{label}: Zeiträume dürfen sich nicht überschneiden ({firstRange} und {secondRange}).',
@@ -2788,6 +2789,7 @@ export const messages = {
       country: 'Land',
       notes: 'Notizen',
       vatId: 'USt-ID',
+      saveFailed: 'Firma konnte nicht gespeichert werden.',
     },
     files: {
       clickUpload: 'Zum Hochladen klicken',
@@ -4236,6 +4238,7 @@ export const messages = {
       openEnded: 'open-ended',
       notAvailable: '-',
       validationBlocked: 'Saving is currently not possible:',
+      invalidIban: 'The IBAN is invalid. Please check the country code, length and digits.',
       notAuthorized: 'Not authorized.',
       positionAssignmentInvalidRange: '{label}: end date cannot be before start date.',
       positionAssignmentOverlap: '{label}: assignment periods must not overlap ({firstRange} and {secondRange}).',
@@ -6869,6 +6872,7 @@ export const messages = {
       country: 'Country',
       notes: 'Notes',
       vatId: 'VAT ID',
+      saveFailed: 'The company could not be saved.',
     },
     files: {
       clickUpload: 'Click to upload',

@@ -7,6 +7,7 @@ import { readMultipart } from '~/server/utils/api/request'
 import { statusFromReimbursement, validateReimbursementBody } from '~/server/utils/reimbursements'
 import { getEntityIdsWithActiveFiles, storeAndAttachUploadedFile, validateUploadedFile } from '~/server/utils/files'
 import { internalError } from '~/server/utils/api/errors'
+import { normalizeIban } from '~/shared/iban'
 
 interface CreateReimbursementSuccess {
   ok: true
@@ -100,7 +101,7 @@ export default defineEventHandler(async (event): Promise<CreateReimbursementResp
           reimbursement.paid_by,
           reimbursement.bankname || null,
           reimbursement.account_holder || null,
-          reimbursement.iban || null,
+          normalizeIban(reimbursement.iban),
           reimbursement.bic || null,
           reimbursement.advance || 0,
           reimbursement.cash ? 1 : 0,

@@ -15,6 +15,7 @@ import {
 import type { ReimbursementPositionRow, ReimbursementRow } from '~/types/reimbursement'
 import { statusFromReimbursement, validateConfirmedReimbursementChange, validateReimbursementBody } from '~/server/utils/reimbursements'
 import { internalError } from '~/server/utils/api/errors'
+import { normalizeIban } from '~/shared/iban'
 
 interface UpdateReimbursementSuccess {
   ok: true
@@ -39,7 +40,7 @@ export default defineEventHandler(async (event): Promise<UpdateReimbursementResp
   const unlockRequested = isUnlockRequested(multipart.getField('unlock'))
 
   // Locked records answer "locked" before any payload validation (re-checked in the transaction).
-  const [lockRow] = await query<Array<{ disbursed_at: string | null }>>(`SELECT disbursed_at FROM reimbursements WHERE id = ? LIMIT 1`, [reimbursementId])
+  const [lockRow] = await query<Array<{ disbursed_at: string | null, cash: number, iban: string | null }>>(`SELECT disbursed_at, cash, iban FROM reimbursements WHERE id = ? LIMIT 1`, [reimbursementId])
   const earlyLock = lockRow ? lockError(isReimbursementLocked(lockRow), current.user.permissions, 'reimbursements.unlock', unlockRequested) : null
   if (earlyLock) return { ok: false, error: earlyLock }
 
@@ -51,7 +52,8 @@ export default defineEventHandler(async (event): Promise<UpdateReimbursementResp
   if (!parsedJson.ok) return parsedJson
   const updated = parsedJson.value
 
-  const validationError = validateReimbursementBody(updated)
+  const paidIban = lockRow?.disbursed_at && !Number(lockRow.cash) ? lockRow.iban : null
+  const validationError = validateReimbursementBody(updated, paidIban)
   if (validationError) return { ok: false, error: validationError }
 
   try {
@@ -153,7 +155,7 @@ export default defineEventHandler(async (event): Promise<UpdateReimbursementResp
           normalizedUpdated.paid_by,
           normalizedUpdated.bankname || null,
           normalizedUpdated.account_holder || null,
-          normalizedUpdated.iban || null,
+          normalizeIban(normalizedUpdated.iban),
           normalizedUpdated.bic || null,
           normalizedUpdated.advance,
           normalizedUpdated.cash,

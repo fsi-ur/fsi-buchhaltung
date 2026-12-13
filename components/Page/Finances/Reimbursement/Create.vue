@@ -31,6 +31,7 @@
       :can-view-receipt="canViewReceipt"
       :external-validation-errors="externalValidationErrors"
       :bank-confirmation="bankConfirmation"
+      :paid-iban="paidIban"
       :saving="isSaving"
       @submit="submit"
       @cancel="cancel"
@@ -40,6 +41,7 @@
 
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { isAcceptableIban, normalizeIban } from '~/shared/iban'
 import { useToast } from '~/composables/useToast'
 import { useReturnTarget } from '~/composables/useReturnTarget'
 import ReimbursementForm from './Form.vue'
@@ -80,6 +82,13 @@ const isSaving = ref(false)
 
 /** Set once a bank statement confirmed the payout — shown read-only in the form. */
 const bankConfirmation = ref<ReimbursementBankConfirmation | null>(null)
+
+/** IBAN an already paid bank reimbursement was transferred to — accepted unchanged by the IBAN check. */
+const paidIban = ref<string | null>(null)
+
+function paidIbanOf(reimbursement: { cash: unknown, disbursed_at: string | null, iban: string | null }) {
+  return reimbursement.disbursed_at && !reimbursement.cash ? reimbursement.iban : null
+}
 
 const form = ref<CreateReimbursementBody>({
   paid_by: 0,
@@ -173,6 +182,7 @@ onMounted(async () => {
         recordLocked.value = Boolean(res.locked)
         unlocked.value = pageMeta.value?.recordUnlocked === true
         bankConfirmation.value = res.reimbursement.bank_confirmation ?? null
+        paidIban.value = paidIbanOf(res.reimbursement)
       }
       if (res.ok && res.file && !removeExistingFile.value) {
         existingFile.value = {
@@ -205,6 +215,7 @@ onMounted(async () => {
 
   recordLocked.value = Boolean(res.locked)
   bankConfirmation.value = res.reimbursement.bank_confirmation ?? null
+  paidIban.value = paidIbanOf(res.reimbursement)
   const { bank_confirmation: _confirmation, ...reimbursement } = res.reimbursement
   form.value = {
     ...reimbursement,
@@ -286,8 +297,12 @@ async function submit() {
       toast.error(t('reimbursement.required.bankname'))
       return
     }
-    if (!form.value.iban?.trim()) {
+    if (!normalizeIban(form.value.iban)) {
       toast.error(t('reimbursement.required.iban'))
+      return
+    }
+    if (!isAcceptableIban(form.value.iban, paidIban.value)) {
+      toast.error(t('common.invalidIban'))
       return
     }
   }
