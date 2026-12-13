@@ -393,6 +393,7 @@ export async function replaceEventTasks({
       : incoming
 
     let deadlineChanged = false
+    let finished = false
 
     if (taskId) {
       const existing = existingById.get(taskId)
@@ -407,6 +408,7 @@ export async function replaceEventTasks({
         )
       ) {
         deadlineChanged = (existing.deadline ?? null) !== task.deadline
+        finished = String(existing.status) !== 'done' && task.status === 'done'
 
         await query(
           `UPDATE event_tasks
@@ -437,7 +439,8 @@ export async function replaceEventTasks({
     for (const memberId of before) {
       if (!after.has(memberId)) taskChanges.push({ memberId, change: 'removed', entry })
     }
-    if (deadlineChanged) {
+    // A finished task must not remind anyone of its deadline (same as setTaskStatus in myTasks.ts).
+    if (deadlineChanged || finished) {
       await dropFutureReminders({ type: 'task.deadline_reminder', entityId: taskId }, conn)
     }
 

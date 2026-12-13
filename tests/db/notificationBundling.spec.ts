@@ -3,6 +3,7 @@ import { query, withAuditTransaction } from '~/server/utils/db'
 import { loadEventShiftSlots, replaceEventShiftSlots } from '~/server/utils/eventShifts'
 import { enqueueNotification } from '~/server/utils/notifications/enqueue'
 import { runNotificationDispatch } from '~/server/utils/notifications/dispatch'
+import { loadEventTasks, normalizeEventTasks, replaceEventTasks } from '~/server/utils/eventTasks'
 import { resetDatabase } from '../helpers/db'
 import { createEvent, createMember, createUser, resetFixtureCounter } from '../helpers/fixtures'
 
@@ -213,5 +214,127 @@ describe('dispatch', () => {
     const rows = await loadNotifications(`type_key = 'task.overdue'`)
     expect(rows).toHaveLength(1)
     expect(rows[0]!.payload.task_count).toBe(2)
+  })
+
+  describe('content that went stale before sending', () => {
+    async function addTask(title: string, deadline: string | null) {
+      const result = await query<{ insertId: number }>(
+        `INSERT INTO event_tasks (event_id, title, status, deadline, position) VALUES (?, ?, 'open', ?, 0)`,
+        [eventId, title, deadline],
+      )
+      const taskId = Number(result.insertId)
+      await query(`INSERT INTO event_task_members (task_id, member_id) VALUES (?, ?)`, [taskId, memberId])
+      return taskId
+    }
+
+    const finish = (taskId: number) => query(`UPDATE event_tasks SET status = 'done' WHERE id = ?`, [taskId])
+    const quietNight = { notifications_quiet_hours: { enabled: true, start: '22:00', end: '07:00' } }
+
+    async function emailBodies() {
+      return (await query<Array<{ body: string }>>(`SELECT body FROM notification_deliveries WHERE channel = 'email' ORDER BY id`)).map(row => row.body)
+    }
+
+    it('sends no deadline reminder for a task finished in the meantime', async () => {
+      await enableNotifications({ notifications_lead_times: { 'task.deadline_reminder': [480] } })
+      const taskId = await addTask('Plakate', '2026-06-01 18:00:00')
+      await runNotificationDispatch({ now: at('2026-06-01 08:00:00') })
+      expect(await loadNotifications(`type_key = 'task.deadline_reminder'`)).toHaveLength(1)
+
+      await finish(taskId)
+      await runNotificationDispatch({ now: at('2026-06-01 10:00:00') })
+
+      expect(await inAppDeliveries(userId)).toHaveLength(0)
+    })
+
+    it('lists only the open tasks in a deadline reminder', async () => {
+      await enableNotifications({ notifications_lead_times: { 'task.deadline_reminder': [480] } })
+      await addTask('Plakate', '2026-06-01 18:00:00')
+      const finished = await addTask('Getränke', '2026-06-01 18:00:00')
+      await runNotificationDispatch({ now: at('2026-06-01 08:00:00') })
+      await finish(finished)
+      await runNotificationDispatch({ now: at('2026-06-01 10:00:00') })
+
+      const deliveries = await inAppDeliveries(userId)
+      expect(deliveries).toHaveLength(1)
+      expect(deliveries[0]!.body).toContain('Plakate')
+      expect(deliveries[0]!.body).not.toContain('Getränke')
+      expect(deliveries[0]!.body).not.toContain('{')
+    })
+
+    it('drops the planned reminder when the planner marks the task as done', async () => {
+      await enableNotifications({ notifications_lead_times: { 'task.deadline_reminder': [480] } })
+      await addTask('Plakate', '2026-06-01 18:00:00')
+      await runNotificationDispatch({ now: at('2026-06-01 08:00:00') })
+
+      const tasks = normalizeEventTasks((await loadEventTasks(eventId)).map(task => ({ ...task, member_ids: [memberId], status: 'done' })))!
+      const error = await withAuditTransaction({ id: userId }, conn => replaceEventTasks({ eventId, tasks, conn, actingUserId: userId }))
+
+      expect(error).toBeNull()
+      expect(await loadNotifications(`type_key = 'task.deadline_reminder'`)).toHaveLength(0)
+    })
+
+    it('re-reads an overdue digest that quiet hours held back', async () => {
+      await enableNotifications(quietNight)
+      await query(`INSERT INTO event_member_organizers (event_id, member_id) VALUES (?, ?)`, [eventId, memberId])
+      const first = await addTask('Plakate', '2026-05-31')
+      await addTask('Getränke', '2026-05-31')
+
+      await runNotificationDispatch({ now: at('2026-06-01 00:30:00') })
+      await finish(first)
+      await runNotificationDispatch({ now: at('2026-06-01 07:00:00') })
+
+      const bodies = await emailBodies()
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0]).toContain('Getränke')
+      expect(bodies[0]).not.toContain('Plakate')
+    })
+
+    it('holds back an overdue digest once everything is done', async () => {
+      await enableNotifications(quietNight)
+      await query(`INSERT INTO event_member_organizers (event_id, member_id) VALUES (?, ?)`, [eventId, memberId])
+      const taskId = await addTask('Plakate', '2026-05-31')
+
+      await runNotificationDispatch({ now: at('2026-06-01 00:30:00') })
+      await finish(taskId)
+      await runNotificationDispatch({ now: at('2026-06-01 07:00:00') })
+
+      expect(await emailBodies()).toHaveLength(0)
+      // The in-app copy went out during the night, so it stays part of the history.
+      expect((await loadNotifications(`type_key = 'task.overdue'`))[0]!.status).toBe('sent')
+    })
+
+    it('leaves finished tasks out of the assignment summary and skips an empty one', async () => {
+      await enableNotifications()
+      const open = await addTask('Plakate', null)
+      const done = await addTask('Getränke', null)
+      await finish(done)
+      const entry = (id: number, title: string) => ({ task_id: id, title, deadline: null })
+      const plan = (list: ReturnType<typeof entry>[]) => enqueueNotification({
+        type: 'task.assigned',
+        payload: { event_id: eventId, event_name: 'Sommerfest', task_list: list },
+        recipients: { kind: 'members', memberIds: [memberId] },
+        scheduledFor: '2026-06-01 10:00:00',
+      })
+      await plan([entry(open, 'Plakate'), entry(done, 'Getränke')])
+      await plan([entry(done, 'Getränke')])
+
+      await runNotificationDispatch({ now: at('2026-06-01 10:00:00') })
+
+      const deliveries = await inAppDeliveries(userId)
+      expect(deliveries).toHaveLength(1)
+      expect(deliveries[0]!.body).toContain('Plakate')
+      expect(deliveries[0]!.body).not.toContain('Getränke')
+    })
+
+    it('does not announce a shift that began during quiet hours', async () => {
+      await enableNotifications({ ...quietNight, notifications_lead_times: { 'shift.reminder': [120] } })
+      await addShift('Aufbau', '2026-06-01 06:00:00', '2026-06-01 08:00:00', [memberId])
+
+      await runNotificationDispatch({ now: at('2026-06-01 04:00:00') })
+      await runNotificationDispatch({ now: at('2026-06-01 07:00:00') })
+
+      expect(await inAppDeliveries(userId)).toHaveLength(1)
+      expect(await emailBodies()).toHaveLength(0)
+    })
   })
 })

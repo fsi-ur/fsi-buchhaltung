@@ -377,25 +377,25 @@ export function isOverdueReminderDay(daysOverdue: number): boolean {
   return daysOverdue > 7 && daysOverdue % 7 === 0
 }
 
-async function sweepTaskOverdue(now: Date, planned: Set<string>, conn?: DbConn) {
+/** The unfinished tasks past their deadline on `today`, by event, longest overdue first. */
+async function loadOverdueTasks(today: string, eventId: number | null, conn?: DbConn) {
   const tasks = await query<Array<{ id: number, event_id: number, title: string, description: string | null, deadline: string | null, event_name: string }>>(
     `SELECT et.id, et.event_id, et.title, et.description, et.deadline, e.name AS event_name
      FROM event_tasks et
      JOIN events e ON e.id = et.event_id
-     WHERE et.deadline IS NOT NULL AND et.status != 'done'`,
-    [],
+     WHERE et.deadline IS NOT NULL AND et.status != 'done'${eventId === null ? '' : ' AND et.event_id = ?'}`,
+    eventId === null ? [] : [eventId],
     conn,
   )
 
-  const today = toMysqlDatetime(now).slice(0, 10)
   const byEvent = new Map<number, { name: string, entries: TaskListEntry[] }>()
 
   for (const task of tasks) {
     const deadline = normalizeDeadline(task.deadline)
     if (!deadline || deadline.slice(0, 10) >= today) continue
 
-    const eventId = Number(task.event_id)
-    const group = byEvent.get(eventId) ?? { name: task.event_name, entries: [] }
+    const taskEventId = Number(task.event_id)
+    const group = byEvent.get(taskEventId) ?? { name: task.event_name, entries: [] }
     group.entries.push({
       task_id: Number(task.id),
       title: task.title,
@@ -403,28 +403,49 @@ async function sweepTaskOverdue(now: Date, planned: Set<string>, conn?: DbConn) 
       description: task.description ?? null,
       days_overdue: diffLocalDates(deadline.slice(0, 10), today),
     })
-    byEvent.set(eventId, group)
+    byEvent.set(taskEventId, group)
   }
 
-  for (const [eventId, group] of byEvent) {
+  for (const group of byEvent.values()) group.entries.sort((a, b) => (b.days_overdue ?? 0) - (a.days_overdue ?? 0))
+  return byEvent
+}
+
+/** Payload fields of the overdue digest that depend on which tasks are overdue right now. */
+function overduePayload(entries: TaskListEntry[]) {
+  const first = entries[0]!
+  return {
+    task_list: entries,
+    task_count: entries.length,
+    task_title: first.title,
+    task_deadline: first.deadline,
+    days_overdue: first.days_overdue,
+  }
+}
+
+/**
+ * The overdue digest of one event as it stands now — quiet hours can hold it back for hours after it
+ * was planned. null when nothing is overdue any more.
+ */
+export async function currentOverduePayload(eventId: number, now: Date, conn?: DbConn) {
+  const group = (await loadOverdueTasks(toMysqlDatetime(now).slice(0, 10), eventId, conn)).get(eventId)
+  return group ? overduePayload(group.entries) : null
+}
+
+async function sweepTaskOverdue(now: Date, planned: Set<string>, conn?: DbConn) {
+  const today = toMysqlDatetime(now).slice(0, 10)
+
+  for (const [eventId, group] of await loadOverdueTasks(today, null, conn)) {
     if (!group.entries.some(entry => isOverdueReminderDay(entry.days_overdue ?? 0))) continue
 
     const dedupeKey = `task.overdue:event:${eventId}:${today}`
     if (planned.has(dedupeKey)) continue
-
-    const entries = group.entries.sort((a, b) => (b.days_overdue ?? 0) - (a.days_overdue ?? 0))
-    const first = entries[0]!
 
     await enqueueNotification({
       type: 'task.overdue',
       payload: {
         event_id: eventId,
         event_name: group.name,
-        task_list: entries,
-        task_count: entries.length,
-        task_title: first.title,
-        task_deadline: first.deadline,
-        days_overdue: first.days_overdue,
+        ...overduePayload(group.entries),
       },
       recipients: { kind: 'eventOrganizers', eventId },
       scheduledFor: now,

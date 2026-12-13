@@ -154,7 +154,11 @@ export function renderNotification(args: RenderNotificationArgs): RenderedNotifi
 }
 
 function interpolateTemplate(template: string, params: Record<string, string | number>): string {
+  // "am 01.06.2026 ({location})" without a location: drop the parentheses instead of sending "()".
+  const withoutEmptyParentheses = template.replace(/ ?\(\{([A-Za-z0-9_.]+)\}\)/g, (match, key: string) =>
+    Object.hasOwn(params, key) && params[key] === '' ? '' : match)
+
   // One pass over the template: placeholders inside substituted values stay literal (SEC-33).
-  return template.replace(/\{([A-Za-z0-9_.]+)\}/g, (match, key: string) =>
+  return withoutEmptyParentheses.replace(/\{([A-Za-z0-9_.]+)\}/g, (match, key: string) =>
     Object.hasOwn(params, key) ? String(params[key]) : match)
 }

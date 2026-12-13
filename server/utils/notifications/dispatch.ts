@@ -10,12 +10,12 @@ import { localWallClockNowDate, reminderMomentHasPassed, shiftWallClock } from '
 import { CHANNELS } from '~/server/utils/notifications/channels'
 import { loadMailAttachments } from '~/server/utils/attachments'
 import { resolveNotificationAttachments } from '~/server/utils/notifications/attachments'
-import { loadShiftStaffing, understaffedPayload, understaffedShiftsOfCluster } from '~/server/utils/notifications/reminders'
+import { currentOverduePayload, loadShiftStaffing, understaffedPayload, understaffedShiftsOfCluster } from '~/server/utils/notifications/reminders'
 import { personalizeReminder, reminderEntityId, reminderLeadMinutes } from '~/server/utils/notifications/personalize'
 import { pushResponseTarget, type PushResponseTarget } from '~/server/utils/notifications/pushResponse'
 import { loadAppointmentAudience } from '~/server/utils/appointments/visibility'
 import { createShiftPlanRenderer, shiftPlanMailAttachment, shiftPlanRequestFor, type ShiftPlanRenderer } from '~/server/utils/notifications/shiftPlan'
-import { NOTIFICATION_TYPE_MAP, SCHEDULE_ANCHOR_VARIABLES, SELF_ACTION_EXEMPT_TYPES, type NotificationTypeKey } from '~/config/notificationTypes'
+import { NOTIFICATION_TYPE_MAP, SELF_ACTION_EXEMPT_TYPES, type NotificationTypeKey } from '~/config/notificationTypes'
 import type { NotificationChannelKey } from '~/config/notificationChannels'
 import type { RecipientRule, DbConn } from '~/server/utils/notifications/types'
 import type { NotificationSettings } from '~/types/notification'
@@ -77,6 +77,25 @@ async function currentUnderstaffing(payload: Record<string, any>, dedupeKey: str
   return entries?.length ? understaffedPayload(entries) : null
 }
 
+/**
+ * Ends a notification that has nothing left to say. It counts as sent when a copy already went out
+ * (the in-app one during quiet hours), otherwise as cancelled.
+ */
+async function closeObsoleteNotification(id: number, now: Date, conn: DbConn) {
+  const [delivered] = await query<Array<{ id: number }>>(
+    `SELECT id FROM notification_deliveries WHERE notification_id = ? LIMIT 1`,
+    [id],
+    conn,
+  )
+  await query(
+    delivered
+      ? `UPDATE notifications SET status = 'sent', sent_at = ? WHERE id = ?`
+      : `UPDATE notifications SET status = 'cancelled', cancelled_at = ? WHERE id = ?`,
+    [toMysqlDatetime(now), id],
+    conn,
+  )
+}
+
 async function processNotification(id: number, settings: NotificationSettings, now: Date) {
   await withTransaction(async (conn) => {
     // Re-read under a row lock instead of trusting the due list: a change summary may have been
@@ -96,14 +115,18 @@ async function processNotification(id: number, settings: NotificationSettings, n
     const payload = row.payload ? JSON.parse(row.payload) : {}
     const overrideChannels = row.channels ? (row.channels.split(',') as NotificationChannelKey[]) : null
 
-    if (row.type_key === 'shift.understaffed') {
-      const current = await currentUnderstaffing(payload, row.dedupe_key, conn)
+    // Held back past the moment itself (quiet hours, app was down): "begins in 2 hours" would be wrong.
+    if (reminderMomentHasPassed(row.type_key, payload, toMysqlDatetime(now))) {
+      await closeObsoleteNotification(row.id, now, conn)
+      return
+    }
+
+    if (row.type_key === 'shift.understaffed' || row.type_key === 'task.overdue') {
+      const current = row.type_key === 'shift.understaffed'
+        ? await currentUnderstaffing(payload, row.dedupe_key, conn)
+        : await currentOverduePayload(Number(payload.event_id), now, conn)
       if (!current) {
-        await query(
-          `UPDATE notifications SET status = 'cancelled', cancelled_at = ? WHERE id = ?`,
-          [toMysqlDatetime(now), row.id],
-          conn,
-        )
+        await closeObsoleteNotification(row.id, now, conn)
         return
       }
       Object.assign(payload, current)
@@ -179,7 +202,7 @@ async function processNotification(id: number, settings: NotificationSettings, n
 
     for (const recipient of recipients) {
       const personal = await personalizeReminder({ type: row.type_key, payload, dedupeKey: row.dedupe_key, recipient, conn })
-      // Another reminder of the same person's group carries this one (see clusters.ts).
+      // Nothing left to tell this person, or another reminder of their group carries it (clusters.ts).
       if (personal === null) continue
 
       const channels = overrideChannels ?? await getEffectiveChannels(row.type_key, recipient, settings, conn)

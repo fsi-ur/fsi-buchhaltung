@@ -221,6 +221,17 @@ describe('list variables', () => {
     expect(rendered.body).toContain(`  ${'x'.repeat(200)} …\n- Kasse (ohne Frist)`)
   })
 
+  it('drops the parentheses around an empty value', () => {
+    const render = (location: string) => renderNotification({
+      type: 'appointment.invited',
+      payload: { member_name: 'Max', appointment_title: 'Sitzung', appointment_start: '2026-06-01 18:00:00', location },
+      locale: 'de',
+      settings: DEFAULT_NOTIFICATION_SETTINGS,
+    }).body
+    expect(render('')).toBe('Hallo Max, es gibt einen neuen Termin "Sitzung" am 01.06.2026, 18:00.')
+    expect(render('Raum 1')).toContain('18:00 (Raum 1).')
+  })
+
   it('offers the first task’s shortened description as {task_description}', () => {
     const rendered = renderNotification({
       type: 'task.assigned',
