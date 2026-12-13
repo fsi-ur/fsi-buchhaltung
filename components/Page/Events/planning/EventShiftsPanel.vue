@@ -196,6 +196,16 @@
                   >
                     <Icon :name="isColumnDescriptionExpanded(column.key) ? 'material-symbols:save-rounded' : 'material-symbols:sticky-note-2-outline-rounded'" class="text-sm" />
                   </button>
+                  <button
+                    v-if="!column.collapsed && canEditShiftDetails && isColumnDescriptionExpanded(column.key)"
+                    type="button"
+                    class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-base-200 bg-white text-base-500 hover:bg-base-100 disabled:opacity-60 cursor-pointer"
+                    :disabled="disabled || saving"
+                    :title="t('actions.cancel')"
+                    @click="cancelColumnDescription(column.key)"
+                  >
+                    <Icon name="material-symbols:close-rounded" class="text-sm" />
+                  </button>
                 </div>
                 <textarea
                   v-if="!column.collapsed && canEditShiftDetails && isColumnDescriptionExpanded(column.key)"
@@ -203,7 +213,6 @@
                   class="input mt-1 min-h-10 w-full py-1 text-[0.65rem] font-normal normal-case"
                   :placeholder="t('event.planning.shiftTypeDescriptionPlaceholder')"
                   :disabled="disabled || saving"
-                  @focus="startColumnDescriptionEdit(column.key)"
                   @input="setColumnDescriptionDraft(column.key, ($event.target as HTMLTextAreaElement).value)"
                 />
                 <button
@@ -324,8 +333,18 @@
                           >
                             <Icon :name="isShiftDetailsExpanded(shift.id) ? 'material-symbols:expand-less-rounded' : 'material-symbols:expand-more-rounded'" />
                           </button>
+                          <button
+                            v-if="canManageShift(shift) && isDescriptionExpanded(shift.id)"
+                            type="button"
+                            class="inline-flex h-7 w-7 items-center justify-center rounded-md border border-base-200 bg-white text-base-500 hover:bg-base-100 disabled:opacity-60 cursor-pointer"
+                            :disabled="disabled || saving"
+                            :title="t('actions.cancel')"
+                            @click="cancelShiftDescription(shift.id)"
+                          >
+                            <Icon name="material-symbols:close-rounded" />
+                          </button>
                           <MenuDropdown
-                            v-if="canManageShift(shift)"
+                            v-else-if="canManageShift(shift)"
                             v-model="openShiftMenuId"
                             :id="shift.id"
                             :disabled="disabled || saving"
@@ -388,7 +407,6 @@
                         :value="shiftDescriptionInputValue(shift)"
                         class="input min-h-14 w-full py-1 text-xs"
                         :placeholder="t('event.planning.shiftDescriptionPlaceholder')"
-                        @focus="startShiftDescriptionEdit(shift)"
                         @input="setShiftDescriptionDraft(shift.id, ($event.target as HTMLTextAreaElement).value)"
                       />
                       <template v-else-if="shiftOwnDescription(shift)">
@@ -595,7 +613,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'save', value: PlanningShiftSlot[]): void
+  (e: 'save', value: PlanningShiftSlot[], typeDescriptions?: EventShiftTypeDescriptions): void
   (e: 'save-templates', value: PlanningShiftTemplate[]): void
   (e: 'save-type-descriptions', value: EventShiftTypeDescriptions): void
   (e: 'assign-self', shiftId: number): void
@@ -933,9 +951,11 @@ function shiftMemberOptions(selectedIds: number[]): SearchSelectOption<EventMemb
     }))
 }
 
-function persistSlots(nextSlots: PlanningShiftSlot[]) {
+/** Type descriptions that belong to the same change go along, so both are saved one after the other. */
+function persistSlots(nextSlots: PlanningShiftSlot[], nextTypeDescriptions?: EventShiftTypeDescriptions) {
   slots.value = nextSlots
-  emit('save', nextSlots)
+  if (nextTypeDescriptions) shiftTypeDescriptions.value = nextTypeDescriptions
+  emit('save', nextSlots, nextTypeDescriptions)
 }
 
 function assignCurrentMember(shift: PlanningShiftSlot) {
@@ -976,25 +996,21 @@ function canRemoveShiftMember(memberId: number) {
   return permissionMode.value === 'manage' || memberId === props.currentMemberId
 }
 
-function persistNewShiftTypeDescription(name: string, wasNewType: boolean) {
-  if (!wasNewType) return
-
+/** The type descriptions including the one typed for a new shift type, or undefined if nothing changes. */
+function typeDescriptionsWithNewShift(name: string): EventShiftTypeDescriptions | undefined {
   const description = newShift.description.trim()
-  if (!description) return
+  if (newShiftMatchesExistingType.value || !description) return undefined
 
-  const key = normalizeShiftColumnKey(name)
-  persistTypeDescriptions({ ...shiftTypeDescriptions.value, [key]: description })
+  return { ...shiftTypeDescriptions.value, [normalizeShiftColumnKey(name)]: description }
 }
 
 function addParallelShift(group: { startsAt: string, endsAt: string }) {
   const name = newShift.name.trim() || t('event.planning.newShift')
-  const wasNewType = !newShiftMatchesExistingType.value
 
   persistSlots([
     ...slots.value,
     createRegularShift(name, group.startsAt, group.endsAt, parseRequiredPeople(newShift.requiredPeople)),
-  ])
-  persistNewShiftTypeDescription(name, wasNewType)
+  ], typeDescriptionsWithNewShift(name))
 }
 
 function addConsecutiveShiftsFromInput() {
@@ -1008,7 +1024,6 @@ function addConsecutiveShiftsFromInput() {
   if (duration < 1) return
 
   const name = newShift.name.trim()
-  const wasNewType = !newShiftMatchesExistingType.value
   const requiredPeople = parseRequiredPeople(newShift.requiredPeople)
   const nextShifts: PlanningShiftSlot[] = []
 
@@ -1028,8 +1043,7 @@ function addConsecutiveShiftsFromInput() {
   persistSlots([
     ...slots.value,
     ...nextShifts,
-  ])
-  persistNewShiftTypeDescription(name, wasNewType)
+  ], typeDescriptionsWithNewShift(name))
 }
 
 function createRegularShift(name: string, startsAt: string, endsAt: string, requiredPeople: number, description = ''): PlanningShiftSlot {
@@ -1100,15 +1114,12 @@ function commitShiftName(shift: PlanningShiftSlot) {
 
   delete nextDrafts[shift.id]
   shiftNameDrafts.value = nextDrafts
+  if (draft === undefined || nextName === shift.name) return
   updateShift(shift.id, { name: nextName }, true)
 }
 
 function shiftDescriptionInputValue(shift: PlanningShiftSlot) {
   return shiftDescriptionDrafts.value[shift.id] ?? shift.description
-}
-
-function startShiftDescriptionEdit(shift: PlanningShiftSlot) {
-  setShiftDescriptionDraft(shift.id, shift.description)
 }
 
 function setShiftDescriptionDraft(shiftId: number, value: string) {
@@ -1131,6 +1142,13 @@ function commitAndCloseShiftDescription(shift: PlanningShiftSlot) {
   toggleDescription(shift.id)
 }
 
+function cancelShiftDescription(shiftId: number) {
+  const nextDrafts = { ...shiftDescriptionDrafts.value }
+  delete nextDrafts[shiftId]
+  shiftDescriptionDrafts.value = nextDrafts
+  toggleDescription(shiftId)
+}
+
 function typeDescriptionValue(columnKey: string) {
   return shiftTypeDescriptions.value[columnKey] ?? ''
 }
@@ -1151,10 +1169,6 @@ function shiftOwnDescription(shift: PlanningShiftSlot) {
 
 function columnDescriptionInputValue(columnKey: string) {
   return columnDescriptionDrafts.value[columnKey] ?? typeDescriptionValue(columnKey)
-}
-
-function startColumnDescriptionEdit(columnKey: string) {
-  columnDescriptionDrafts.value = { ...columnDescriptionDrafts.value, [columnKey]: typeDescriptionValue(columnKey) }
 }
 
 function setColumnDescriptionDraft(columnKey: string, value: string) {
@@ -1186,6 +1200,13 @@ function commitAndCloseColumnDescription(columnKey: string) {
   toggleColumnDescription(columnKey)
 }
 
+function cancelColumnDescription(columnKey: string) {
+  const nextDrafts = { ...columnDescriptionDrafts.value }
+  delete nextDrafts[columnKey]
+  columnDescriptionDrafts.value = nextDrafts
+  toggleColumnDescription(columnKey)
+}
+
 function persistTypeDescriptions(nextEntries: EventShiftTypeDescriptions) {
   shiftTypeDescriptions.value = nextEntries
   emit('save-type-descriptions', nextEntries)
@@ -1209,6 +1230,7 @@ function commitRequiredPeople(shift: PlanningShiftSlot) {
 
   delete nextDrafts[shift.id]
   requiredPeopleDrafts.value = nextDrafts
+  if (nextRequiredPeople === shift.requiredPeople) return
   updateShift(shift.id, { requiredPeople: nextRequiredPeople }, true)
 }
 

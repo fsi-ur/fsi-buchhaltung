@@ -92,18 +92,31 @@ export function useEventShifts(eventId: Ref<number | null>) {
     }
   }
 
-  async function saveShiftSlots(nextSlots: PlanningShiftSlot[]) {
-    if (!eventId.value || shiftSaving.value) return
+  async function putTypeDescriptions(id: number, entries: EventShiftTypeDescriptions) {
+    const res = await apiFetch<UpdateEventShiftTypeDescriptionsResponse>(`/api/events/${id}/shifts/type-descriptions`, {
+      method: 'PUT',
+      body: { entries },
+    })
+    if (!res.ok) throw new Error(res.error)
+
+    shiftTypeDescriptions.value = res.typeDescriptions
+  }
+
+  /** `nextTypeDescriptions` is saved in the same go: a second save call would be ignored while this one runs. */
+  async function saveShiftSlots(nextSlots: PlanningShiftSlot[], nextTypeDescriptions?: EventShiftTypeDescriptions) {
+    const id = eventId.value
+    if (!id || shiftSaving.value) return
 
     try {
       shiftSaving.value = true
-      const res = await apiFetch<UpdateEventShiftsResponse>(`/api/events/${eventId.value}/shifts`, {
+      const res = await apiFetch<UpdateEventShiftsResponse>(`/api/events/${id}/shifts`, {
         method: 'PUT',
         body: { shifts: nextSlots.map(mapPanelShiftToPayload) },
       })
       if (!res.ok) throw new Error(res.error)
 
       shiftSlots.value = res.shifts.map(mapPersistedShiftToPanel)
+      if (nextTypeDescriptions) await putTypeDescriptions(id, nextTypeDescriptions)
     }
     catch (err: any) {
       toast.error(err?.message || t('event.planning.failedSaveShifts'))
@@ -141,13 +154,7 @@ export function useEventShifts(eventId: Ref<number | null>) {
 
     try {
       shiftSaving.value = true
-      const res = await apiFetch<UpdateEventShiftTypeDescriptionsResponse>(`/api/events/${eventId.value}/shifts/type-descriptions`, {
-        method: 'PUT',
-        body: { entries: nextEntries },
-      })
-      if (!res.ok) throw new Error(res.error)
-
-      shiftTypeDescriptions.value = res.typeDescriptions
+      await putTypeDescriptions(eventId.value, nextEntries)
     }
     catch (err: any) {
       toast.error(err?.message || t('event.planning.failedSaveShiftTypeDescriptions'))
