@@ -46,6 +46,7 @@
     "setup:migrate:appointment-response-reconfirmation": "node --env-file=.env scripts/migrate-appointment-response-reconfirmation.mjs",
     "setup:migrate:event-task-description": "node --env-file=.env scripts/migrate-event-task-description.mjs",
     "setup:migrate:user-last-active": "node --env-file=.env scripts/migrate-user-last-active.mjs",
+    "setup:migrate:event-settlements": "node --env-file=.env scripts/migrate-event-settlements.mjs",
     "setup:seed:wiki-content": "node --env-file=.env scripts/migrate-wiki.mjs --seed-content",
     "setup:seed-admin": "node --env-file=.env scripts/seed-admin.mjs",
     "setup:audit": "node --env-file=.env scripts/ensure-audit-infrastructure.mjs",

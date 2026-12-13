@@ -28,4 +28,5 @@ export const MIGRATION_SCRIPTS = [
   'migrate-appointment-response-reconfirmation.mjs',
   'migrate-event-task-description.mjs',
   'migrate-user-last-active.mjs',
+  'migrate-event-settlements.mjs',
 ]

@@ -252,16 +252,7 @@
             :class="!disabled && form.positions.length > 1 ? 'md:col-span-2' : 'md:col-span-3'"
           >
             <label>{{ t('invoice.unitPrice') }}</label>
-            <input
-              type="text"
-              class="input text-right"
-              :value="displayDecimal(index, 'unit_price', true)"
-              inputmode="decimal"
-              :disabled="disabled"
-              @focus="onDecimalFocus($event, index, 'unit_price')"
-              @blur="onDecimalBlur(index, 'unit_price')"
-              @input="onDecimalInput($event, index, 'unit_price')"
-            >
+            <CommonCurrencyInput v-model="position.unit_price" :disabled="disabled" />
           </div>
           <div
             class="field 2xl:col-span-1"
@@ -716,15 +707,15 @@ function autoResizeDescription(event: Event) {
   target.style.height = `${target.scrollHeight}px`
 }
 
-function fieldFocusKey(index: number, field: 'quantity' | 'unit_price' | 'tax') {
+function fieldFocusKey(index: number, field: 'quantity' | 'tax') {
   return `${index}:${field}`
 }
 
-function displayDecimal(index: number, field: 'quantity' | 'unit_price', asCurrency = false) {
+function displayDecimal(index: number, field: 'quantity') {
   const value = form.value.positions[index]?.[field]
   if (value === null || value === undefined) return ''
   if (focusedField.value === fieldFocusKey(index, field)) return String(value)
-  return asCurrency ? formatCurrency(value) : Number(value).toFixed(2).replace('.', ',')
+  return Number(value).toFixed(2).replace('.', ',')
 }
 
 function displayTax(index: number) {
@@ -734,12 +725,12 @@ function displayTax(index: number) {
   return `${Number(value).toFixed(2).replace('.', ',')} %`
 }
 
-function onDecimalFocus(event: FocusEvent, index: number, field: 'quantity' | 'unit_price' | 'tax') {
+function onDecimalFocus(event: FocusEvent, index: number, field: 'quantity' | 'tax') {
   focusedField.value = fieldFocusKey(index, field)
   focusAndSelectInput(event)
 }
 
-function onDecimalInput(event: Event, index: number, field: 'quantity' | 'unit_price' | 'tax') {
+function onDecimalInput(event: Event, index: number, field: 'quantity' | 'tax') {
   const value = sanitizeCurrencyInput((event.target as HTMLInputElement).value)
   const parsed = parseFloat(value)
   if (!form.value.positions[index]) return
@@ -747,7 +738,7 @@ function onDecimalInput(event: Event, index: number, field: 'quantity' | 'unit_p
   ;(event.target as HTMLInputElement).value = value
 }
 
-function onDecimalBlur(index: number, field: 'quantity' | 'unit_price' | 'tax') {
+function onDecimalBlur(index: number, field: 'quantity' | 'tax') {
   focusedField.value = null
   if (!form.value.positions[index]) return
   const value = form.value.positions[index]![field]

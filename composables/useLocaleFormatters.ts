@@ -23,6 +23,11 @@ export function useLocaleFormatters() {
     }).format(value)
   }
 
+  /** A percentage given as 0–100 (not a fraction), e.g. 12.5 → "12,5 %". */
+  function formatPercent(value: number, maximumFractionDigits = 2) {
+    return new Intl.NumberFormat(locale.value, { style: 'percent', maximumFractionDigits }).format(value / 100)
+  }
+
   function toAppWallClock(value?: string | null) {
     return resolveWallClock(value, timeZone.value)
   }
@@ -110,6 +115,7 @@ export function useLocaleFormatters() {
 
   return {
     formatCurrency,
+    formatPercent,
     formatDate,
     formatDateTime,
     formatTime,

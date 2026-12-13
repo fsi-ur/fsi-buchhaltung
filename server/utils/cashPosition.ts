@@ -36,9 +36,34 @@ export async function computeBankBalance(dateStr: string, exclusive = false): Pr
 interface CashTransaction {
   date: string   // YYYY-MM-DD
   amount: number // signed: positive = inflow, negative = outflow
+  /** Known register (settlement cash booked through a register); otherwise the heuristic picks one. */
+  register?: number
+}
+
+/**
+ * Cash transfers of partner settlements that were booked through one of our registers
+ * (`cash_booking = 'register'`, handed over): money leaving (we pay) or entering (we receive) that register.
+ */
+async function loadRegisterSettlementTransfers(dateStr: string, op: '<' | '<='): Promise<any[]> {
+  return query<any[]>(
+    `SELECT t.id, t.settled_on AS effective_date, t.register_number,
+            CASE WHEN pt.is_self = 1 THEN t.amount ELSE -t.amount END AS signed_amount,
+            CONCAT(e.name, ': ', pf.label, ' → ', pt.label) AS label
+     FROM event_settlement_transfers t
+     INNER JOIN event_settlement_partners pf ON pf.id = t.from_partner_id
+     INNER JOIN event_settlement_partners pt ON pt.id = t.to_partner_id
+     INNER JOIN event_settlements s ON s.id = t.settlement_id
+     INNER JOIN events e ON e.id = s.event_id
+     WHERE t.method IN ('cash', 'any') AND t.cash_booking = 'register' AND t.register_number IS NOT NULL
+       AND t.settled_on IS NOT NULL AND t.settled_on ${op} ?
+       AND (pf.is_self = 1 OR pt.is_self = 1)
+     ORDER BY t.settled_on ASC, t.id ASC`,
+    [dateStr],
+  )
 }
 
 interface RegisterAnchor {
+  cashCountId: number
   countedAfterDate: string  // DATE(counted_after_at)
   amountBefore: number
   amountAfter: number
@@ -104,6 +129,10 @@ async function loadCashTransactions(dateStr: string, exclusive = false): Promise
   )
   for (const r of reimbRows) txns.push({ date: String(r.date), amount: -Number(r.total_amount) })
 
+  for (const r of await loadRegisterSettlementTransfers(dateStr, op)) {
+    txns.push({ date: String(r.effective_date), amount: Number(r.signed_amount), register: Number(r.register_number) })
+  }
+
   return txns.sort((a, b) => a.date.localeCompare(b.date))
 }
 
@@ -114,6 +143,7 @@ async function loadRegisterAnchors(dateStr: string, exclusive = false): Promise<
   const op = exclusive ? '<' : '<='
   const rows: any[] = await query(
     `SELECT ccp.register_number,
+            cc.id AS cash_count_id,
             DATE(cc.counted_after_at) AS counted_after_date,
             ccp.amount_before,
             ccp.amount_after
@@ -129,6 +159,7 @@ async function loadRegisterAnchors(dateStr: string, exclusive = false): Promise<
     const reg = Number(row.register_number)
     const anchors = map.get(reg) ?? []
     anchors.push({
+      cashCountId: Number(row.cash_count_id),
       countedAfterDate: String(row.counted_after_date),
       amountBefore: Number(row.amount_before),
       amountAfter: Number(row.amount_after),
@@ -138,177 +169,71 @@ async function loadRegisterAnchors(dateStr: string, exclusive = false): Promise<
   return map
 }
 
+/** Where a cash transaction belongs: a register (-1 = none exists) and how many of its counts were made before it. */
+interface CashPlacement {
+  register: number
+  countsBefore: number
+}
+
 /**
  * Assign cash transactions to registers using the "least missing money" heuristic.
- * Returns assignments[i] = registerNumber for txns[i], plus pendingByRegister.
- * Transactions assigned to register -1 are unregistered (no register exists).
+ * Returns placements[i] for txns[i], plus pendingByRegister (the sum paid after each register's last count).
+ *
+ * Transactions only carry a day, counts a time. On the day of a count both orders are possible, so the
+ * counted amounts decide. Without any evidence (the register's only counts are that day's) the
+ * transaction comes after the count: a first count has no book balance it could have changed.
  */
 function assignTransactions(
   txns: CashTransaction[],
   anchors: Map<number, RegisterAnchor[]>,
-): { assignments: number[]; pendingByRegister: Map<number, number> } {
+): { placements: CashPlacement[]; pendingByRegister: Map<number, number> } {
   const registerNumbers = Array.from(anchors.keys())
-
-  if (!registerNumbers.length) {
-    return {
-      assignments: txns.map(() => -1),
-      pendingByRegister: new Map(),
-    }
-  }
-
+  const pendingByRegister = new Map<number, number>(registerNumbers.map(reg => [reg, 0]))
   const intervalSums = new Map<string, number>()
-  const pendingByRegister = new Map<number, number>()
-  for (const reg of registerNumbers) pendingByRegister.set(reg, 0)
 
-  function intervalKey(reg: number, idx: number) { return `${reg}:${idx}` }
-
-  function getIntervalSum(reg: number, idx: number) {
-    return intervalSums.get(intervalKey(reg, idx)) ?? 0
-  }
-
-  function addToInterval(reg: number, idx: number, amount: number) {
-    const key = intervalKey(reg, idx)
-    intervalSums.set(key, (intervalSums.get(key) ?? 0) + amount)
-  }
-
-  function getIntervalForDate(
-    reg: number,
-    d: string,
-    placeBefore: boolean,
-  ): { type: 'leading' | 'bracketed' | 'pending'; intervalIdx: number } {
+  /** How much placing `amount` between two counts adds to (or, negative, takes off) the difference found there. */
+  function addedDifference(reg: number, countsBefore: number, amount: number): number {
     const regAnchors = anchors.get(reg)!
-    const n = regAnchors.length
-
-    if (!n) return { type: 'pending', intervalIdx: 0 }
-
-    const lastAnchor = regAnchors[n - 1]!
-    if (d > lastAnchor.countedAfterDate || (d === lastAnchor.countedAfterDate && !placeBefore)) {
-      return { type: 'pending', intervalIdx: n }
-    }
-
-    if (d < regAnchors[0]!.countedAfterDate || (d === regAnchors[0]!.countedAfterDate && placeBefore && n === 1)) {
-      if (d <= regAnchors[0]!.countedAfterDate) {
-        return { type: 'leading', intervalIdx: 0 }
-      }
-    }
-
-    for (let i = 0; i < n - 1; i++) {
-      const after = regAnchors[i]!.countedAfterDate
-      const nextAfter = regAnchors[i + 1]!.countedAfterDate
-      const absorbed = d < nextAfter || (d === nextAfter && placeBefore)
-      if (d > after && absorbed) {
-        return { type: 'bracketed', intervalIdx: i + 1 }
-      }
-      if (d === after && !placeBefore) {
-        continue
-      }
-    }
-
-    return { type: 'leading', intervalIdx: 0 }
+    // Before the first and after the last count nothing is measured.
+    if (countsBefore === 0 || countsBefore === regAnchors.length) return 0
+    const measured = regAnchors[countsBefore]!.amountBefore - regAnchors[countsBefore - 1]!.amountAfter
+    const assigned = intervalSums.get(`${reg}:${countsBefore}`) ?? 0
+    return rc(Math.abs(measured - (assigned + amount)) - Math.abs(measured - assigned))
   }
 
-  function measuredChange(reg: number, intervalIdx: number): number {
+  function bestPlacement(reg: number, txn: CashTransaction): { countsBefore: number; added: number } {
     const regAnchors = anchors.get(reg)!
-    if (intervalIdx === 0) return 0
-    const prev = regAnchors[intervalIdx - 1]!
-    const curr = regAnchors[intervalIdx]!
-    return rc(curr.amountBefore - prev.amountAfter)
+    const earliest = regAnchors.filter(anchor => anchor.countedAfterDate < txn.date).length
+    const latest = regAnchors.filter(anchor => anchor.countedAfterDate <= txn.date).length
+    let best = { countsBefore: earliest, added: addedDifference(reg, earliest, txn.amount) }
+    for (let countsBefore = earliest + 1; countsBefore <= latest; countsBefore++) {
+      const added = addedDifference(reg, countsBefore, txn.amount)
+      const noEvidence = added === best.added && best.countsBefore === 0 && countsBefore === regAnchors.length
+      if (added < best.added || noEvidence) best = { countsBefore, added }
+    }
+    return best
   }
 
-  function discrepancyDelta(reg: number, intervalIdx: number, amount: number, assignedSumBefore: number): number {
-    const mc = measuredChange(reg, intervalIdx)
-    const before = Math.abs(mc - assignedSumBefore)
-    const after = Math.abs(mc - (assignedSumBefore + amount))
-    return after - before
-  }
-
-  const assignments: number[] = new Array(txns.length).fill(-1)
-
-  for (let ti = 0; ti < txns.length; ti++) {
-    const txn = txns[ti]!
-    const d = txn.date
-    const amount = txn.amount
-
-    if (registerNumbers.length === 1) {
-      const reg = registerNumbers[0]!
-      const regAnchors = anchors.get(reg)!
-      const n = regAnchors.length
-      if (!n || d > regAnchors[n - 1]!.countedAfterDate) {
-        pendingByRegister.set(reg, (pendingByRegister.get(reg) ?? 0) + amount)
-        assignments[ti] = reg
-      } else if (d === regAnchors[n - 1]!.countedAfterDate) {
-        const lastIntervalIdx = n - 1
-        const sumBefore = getIntervalSum(reg, lastIntervalIdx)
-        const deltaAbsorb = discrepancyDelta(reg, lastIntervalIdx, amount, sumBefore)
-        const deltaPending = 0
-        if (deltaAbsorb <= deltaPending) {
-          addToInterval(reg, lastIntervalIdx, amount)
-        } else {
-          pendingByRegister.set(reg, (pendingByRegister.get(reg) ?? 0) + amount)
-        }
-        assignments[ti] = reg
-      } else {
-        const { type, intervalIdx } = getIntervalForDate(reg, d, true)
-        if (type === 'leading' || type === 'bracketed') {
-          addToInterval(reg, intervalIdx, amount)
-        } else {
-          pendingByRegister.set(reg, (pendingByRegister.get(reg) ?? 0) + amount)
-        }
-        assignments[ti] = reg
-      }
-      continue
+  const placements = txns.map((txn): CashPlacement => {
+    const candidates = txn.register !== undefined && anchors.has(txn.register) ? [txn.register] : registerNumbers
+    let best: (CashPlacement & { added: number }) | null = null
+    for (const register of candidates) {
+      const placement = bestPlacement(register, txn)
+      if (!best || placement.added < best.added) best = { register, ...placement }
     }
+    if (!best) return { register: -1, countsBefore: 0 }
 
-    let bestReg = -1
-    let bestDelta = Infinity
-
-    for (const reg of registerNumbers) {
-      const regAnchors = anchors.get(reg)!
-      const n = regAnchors.length
-
-      if (!n) {
-        const delta = 0
-        if (delta < bestDelta) { bestDelta = delta; bestReg = reg }
-        continue
-      }
-
-      for (const placeBefore of [true, false]) {
-        const { type, intervalIdx } = getIntervalForDate(reg, d, placeBefore)
-
-        if (type === 'pending') {
-          const delta = 0
-          if (delta < bestDelta || (delta === bestDelta && bestReg === -1)) {
-            bestDelta = delta
-            bestReg = reg
-          }
-        } else if (type === 'leading') {
-          const delta = 0
-          if (delta < bestDelta) { bestDelta = delta; bestReg = reg }
-        } else {
-          const sumBefore = getIntervalSum(reg, intervalIdx)
-          const delta = discrepancyDelta(reg, intervalIdx, amount, sumBefore)
-          if (delta < bestDelta) { bestDelta = delta; bestReg = reg }
-        }
-
-        if (d !== regAnchors[Math.min(n - 1, intervalIdx)]?.countedAfterDate) break
-      }
-    }
-
-    if (bestReg === -1) bestReg = registerNumbers[0]!
-
-    const regAnchors = anchors.get(bestReg)!
-    const n = regAnchors.length
-    const { type, intervalIdx } = getIntervalForDate(bestReg, d, true)
-
-    if (type === 'pending' || (!n)) {
-      pendingByRegister.set(bestReg, (pendingByRegister.get(bestReg) ?? 0) + amount)
+    const { register, countsBefore } = best
+    if (countsBefore === anchors.get(register)!.length) {
+      pendingByRegister.set(register, (pendingByRegister.get(register) ?? 0) + txn.amount)
     } else {
-      addToInterval(bestReg, intervalIdx, amount)
+      const key = `${register}:${countsBefore}`
+      intervalSums.set(key, (intervalSums.get(key) ?? 0) + txn.amount)
     }
-    assignments[ti] = bestReg
-  }
+    return { register, countsBefore }
+  })
 
-  return { assignments, pendingByRegister }
+  return { placements, pendingByRegister }
 }
 
 /**
@@ -440,6 +365,7 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
     cashReimbRows,
     cashCountRows,
     bankStatementRows,
+    cashSettlementRows,
   ] = await Promise.all([
     // Bank statement positions (receipts, invoices, event positions)
     query<any>(
@@ -452,12 +378,18 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
               bs.account_id, fa.name AS account_name,
               bsp.counter_account_id, cfa.name AS counter_account_name,
               bsp.linked_position_id, bsp.reimbursement_id,
+              CONCAT(sev.name, ': ', spf.label, ' → ', spt.label) AS settlement_label,
               src.amount AS source_amount,
               EXISTS (SELECT 1 FROM bank_statement_positions conf WHERE conf.linked_position_id = bsp.id) AS is_confirmed,
               CONCAT(rm.first_name, ' ', rm.last_name) AS reimbursement_member,
               ${reimbursementTotalSql('bsp.reimbursement_id')} AS reimbursement_total
        FROM bank_statement_positions bsp
        LEFT JOIN bank_statement_positions src ON src.id = bsp.linked_position_id
+       LEFT JOIN event_settlement_transfers st ON st.id = bsp.settlement_transfer_id
+       LEFT JOIN event_settlement_partners spf ON spf.id = st.from_partner_id
+       LEFT JOIN event_settlement_partners spt ON spt.id = st.to_partner_id
+       LEFT JOIN event_settlements sst ON sst.id = st.settlement_id
+       LEFT JOIN events sev ON sev.id = sst.event_id
        LEFT JOIN reimbursements rreimb ON rreimb.id = bsp.reimbursement_id
        LEFT JOIN members rm ON rm.id = rreimb.paid_by
        INNER JOIN bank_statements bs ON bs.id = bsp.bank_statement_id
@@ -582,6 +514,8 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
        LEFT JOIN members m ON m.id = bs.checked_by
        LEFT JOIN finance_accounts fa ON fa.id = bs.account_id`,
     ),
+    // Partner-settlement cash moved through one of our registers
+    loadRegisterSettlementTransfers(endDate, '<='),
   ])
 
   // -----------------------------------------------------------------------
@@ -617,7 +551,7 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
   function bspSignedAmount(row: any): number {
     if (row.position_type === 'receipt') return -(bspReceiptTotals.get(Number(row.receipt_id)) ?? 0)
     if (row.position_type === 'invoice') return bspInvoiceTotals.get(Number(row.invoice_id)) ?? 0
-    if (row.position_type === 'event' || row.position_type === 'transfer' || row.position_type === 'reimbursement') return Number(row.event_amount ?? 0)
+    if (row.position_type === 'event' || row.position_type === 'transfer' || row.position_type === 'reimbursement' || row.position_type === 'settlement') return Number(row.event_amount ?? 0)
     return 0
   }
 
@@ -646,7 +580,7 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
     cashCountsById.set(ccId, existing)
 
     const anchors = anchorsByRegister.get(reg) ?? []
-    anchors.push({ countedAfterDate: date, amountBefore, amountAfter })
+    anchors.push({ cashCountId: ccId, countedAfterDate: date, amountBefore, amountAfter })
     anchorsByRegister.set(reg, anchors)
   }
 
@@ -656,7 +590,7 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
   // -----------------------------------------------------------------------
 
   interface TaggedCashTxn extends CashTransaction {
-    txnType: 'cashReceipt' | 'cashInvoice' | 'cashReimb'
+    txnType: 'cashReceipt' | 'cashInvoice' | 'cashReimb' | 'cashSettlement'
     sourceId: number  // receipt_id or invoice_id or reimbursement_id
   }
 
@@ -709,15 +643,33 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
       txnType: 'cashReimb',
       sourceId: reimbId,
     })),
+    ...cashSettlementRows.map((r: any): TaggedCashTxn => ({
+      date: String(r.effective_date),
+      amount: Number(r.signed_amount),
+      register: Number(r.register_number),
+      txnType: 'cashSettlement',
+      sourceId: Number(r.id),
+    })),
   ].sort((a, b) => a.date.localeCompare(b.date))
 
-  const { assignments } = assignTransactions(taggedTxns, anchorsByRegister)
+  const { placements } = assignTransactions(taggedTxns, anchorsByRegister)
 
-  // Map (txnType, sourceId) → register
+  // Order within a day: 0 = before the day's counts, then each count (odd) followed by the cash
+  // transactions made after it (even). Counts are numbered chronologically, not by id.
+  const countSlot = new Map<number, number>()
+  for (const ccId of cashCountsById.keys()) countSlot.set(ccId, countSlot.size * 2 + 1)
+  const lastSlot = countSlot.size * 2 + 1
+
+  // Map (txnType, sourceId) → register and → slot within its day
   const registerByKey = new Map<string, number>()
+  const slotByKey = new Map<string, number>()
   for (let i = 0; i < taggedTxns.length; i++) {
     const t = taggedTxns[i]!
-    registerByKey.set(`${t.txnType}:${t.sourceId}`, assignments[i] ?? -1)
+    const { register, countsBefore } = placements[i]!
+    const key = `${t.txnType}:${t.sourceId}`
+    registerByKey.set(key, register)
+    const previousCount = anchorsByRegister.get(register)?.[countsBefore - 1]
+    if (previousCount?.countedAfterDate === t.date) slotByKey.set(key, countSlot.get(previousCount.cashCountId)! + 1)
   }
 
   // -----------------------------------------------------------------------
@@ -746,7 +698,7 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
   // 6. Build sorted event list
   // -----------------------------------------------------------------------
 
-  // Sort order within same date:
+  // Sort order within same date and slot (see countSlot):
   // 1 = bank positions, 2 = bank reimbursement receipts, 3 = cash receipts,
   // 4 = cash invoices, 5 = cash reimbursement receipts, 6 = cash counts, 7 = checkpoints
 
@@ -756,10 +708,23 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
     | { kind: 'cashReceipt'; sortDate: string; sortOrder: number; sortId: number; row: any }
     | { kind: 'cashInvoice'; sortDate: string; sortOrder: number; sortId: number; row: any }
     | { kind: 'cashReimbReceipt'; sortDate: string; sortOrder: number; sortId: number; reimbId: number; row: any }
+    | { kind: 'cashSettlement'; sortDate: string; sortOrder: number; sortId: number; row: any }
     | { kind: 'cashCount'; sortDate: string; sortOrder: number; sortId: number; ccId: number }
     | { kind: 'bankStatementCheckpoint'; sortDate: string; sortOrder: number; sortId: number; stmtId: number }
 
   const events: LedgerEvent[] = []
+
+  function slotOf(event: LedgerEvent): number {
+    switch (event.kind) {
+      case 'cashReceipt': return slotByKey.get(`cashReceipt:${event.sortId}`) ?? 0
+      case 'cashInvoice': return slotByKey.get(`cashInvoice:${event.sortId}`) ?? 0
+      case 'cashReimbReceipt': return slotByKey.get(`cashReimb:${event.reimbId}`) ?? 0
+      case 'cashSettlement': return slotByKey.get(`cashSettlement:${event.sortId}`) ?? 0
+      case 'cashCount': return countSlot.get(event.ccId)!
+      case 'bankStatementCheckpoint': return lastSlot
+      default: return 0
+    }
+  }
 
   for (const row of bspRows) {
     events.push({ kind: 'bankPosition', sortDate: String(row.position_date), sortOrder: 1, sortId: Number(row.id), row })
@@ -785,6 +750,10 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
     }
   }
 
+  for (const row of cashSettlementRows) {
+    events.push({ kind: 'cashSettlement', sortDate: String(row.effective_date), sortOrder: 5, sortId: Number(row.id), row })
+  }
+
   for (const [ccId] of cashCountsById) {
     const cc = cashCountsById.get(ccId)!
     events.push({ kind: 'cashCount', sortDate: cc.date, sortOrder: 6, sortId: ccId, ccId })
@@ -796,6 +765,8 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
 
   events.sort((a, b) => {
     if (a.sortDate !== b.sortDate) return a.sortDate.localeCompare(b.sortDate)
+    const slotDifference = slotOf(a) - slotOf(b)
+    if (slotDifference !== 0) return slotDifference
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder
     return a.sortId - b.sortId
   })
@@ -895,6 +866,10 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
         type = 'bankInvoice'
         label = String(evt.row.invoice_company || '')
         reference = evt.row.invoice_number ? String(evt.row.invoice_number) : null
+      } else if (evt.row.position_type === 'settlement') {
+        type = 'bankSettlement'
+        label = String(evt.row.settlement_label || '')
+        reference = evt.row.statement_number ? String(evt.row.statement_number) : null
       } else {
         type = 'bankEvent'
         label = String(evt.row.event_name || '')
@@ -983,6 +958,22 @@ export async function buildCashLedger(endDate: string): Promise<CashLedgerResult
         reg >= 0 ? reg : null,
         amount, bank, cash,
         `reimbursementNote:${reimbData.member_name}`,
+      ))
+      continue
+    }
+
+    if (evt.kind === 'cashSettlement') {
+      const reg = registerByKey.get(`cashSettlement:${evt.row.id}`) ?? -1
+      const amount = Number(evt.row.signed_amount)
+      if (reg >= 0) {
+        expected.set(reg, rc((expected.get(reg) ?? 0) + amount))
+      }
+      rows.push(makeLedgerRow(
+        `cashSettlement-${evt.row.id}-${seq}`, 'cashSettlement',
+        String(evt.row.effective_date), 'cash',
+        String(evt.row.label || ''), null,
+        reg >= 0 ? reg : Number(evt.row.register_number),
+        amount, bank, cashSum(), null,
       ))
       continue
     }

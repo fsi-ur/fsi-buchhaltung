@@ -42,9 +42,9 @@ export interface AttachmentItem {
   unavailable: boolean
 }
 
-export type AttachmentScope = 'notification' | 'notification_template' | 'wiki_article'
+export type AttachmentScope = 'notification' | 'notification_template' | 'wiki_article' | 'event_settlement'
 
-export const ATTACHMENT_SCOPES: AttachmentScope[] = ['notification', 'notification_template', 'wiki_article']
+export const ATTACHMENT_SCOPES: AttachmentScope[] = ['notification', 'notification_template', 'wiki_article', 'event_settlement']
 
 export interface AttachmentFileInfo {
   fileId: number

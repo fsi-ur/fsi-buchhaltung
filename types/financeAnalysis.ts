@@ -144,7 +144,7 @@ export interface FinanceAnalysisCashDiscrepancyBreakdownItem {
   total_amount: number
 }
 
-export type FinanceAnalysisBankPositionType = 'receipt' | 'invoice' | 'event' | 'transfer' | 'reimbursement'
+export type FinanceAnalysisBankPositionType = 'receipt' | 'invoice' | 'event' | 'transfer' | 'reimbursement' | 'settlement'
 
 export interface FinanceAnalysisBankStatementPosition {
   /** Unique per row: a transfer shows up once per side (`<position id>` and `<position id>-counter`). */
@@ -194,6 +194,8 @@ export type FinanceLiquidityRowType =
   | 'bankInvoice'
   | 'bankEvent'
   | 'bankTransfer'
+  | 'bankSettlement'
+  | 'cashSettlement'
   | 'bankDifference'
   | 'bankStatementCheckpoint'
   | 'cashCountRegister'
@@ -281,6 +283,12 @@ export interface FinanceAnalysisSummary {
   /** The share of cash_discrepancy_total nobody has confirmed yet (unconfirmed or stale) */
   cash_discrepancy_unconfirmed_total: number
   cash_discrepancy_unconfirmed_count: number
+  /** Final partner settlements of joint events that ended in the period (in net_result). */
+  settlement_count: number
+  /** Σ revenue adjustments: our share of the shared revenue − what we booked (usually negative). */
+  settlement_revenue_adjustment_total: number
+  /** Σ cost adjustments: our share of the shared costs − our receipts (negative = partners bear part). */
+  settlement_cost_adjustment_total: number
 }
 
 /**
@@ -297,10 +305,54 @@ export interface FinanceAnalysisReconciliation {
   event_difference: number
   /** Cash differences that moved money but are not in the result (other cost centres when filtered) */
   discrepancy_difference: number
+  /**
+   * Partner settlements: payments moved money, the result books the adjustments instead —
+   * open transfers, payments in another period, or settlements outside the selection.
+   */
+  settlement_difference: number
   /** First counts of a register, cash movements no register could absorb, rounding */
   other: number
   money_change: number
   has_cost_centre_filter: boolean
+}
+
+/**
+ * A joint event's final settlement as the result books it: our share replaces what we booked.
+ * Only the part that falls into the period: the partners' part leaves the result when our booking
+ * put it in, everything else counts on the event's end day.
+ */
+export interface FinanceAnalysisSettlementAdjustment {
+  event_id: number
+  event_name: string
+  date: string
+  revenue_adjustment: number
+  cost_adjustment: number
+  share_revenue: number
+  /** Everything we bear: our share, goods we kept and receipts changed after finalizing. */
+  share_costs: number
+  booked_revenue: number
+  booked_costs: number
+  cost_centres: FinanceAnalysisCostCentreSplit[]
+}
+
+/** The settlement adjustments of one cost centre or sphere and month (signed like the totals). */
+export interface FinanceAnalysisSettlementBreakdownItem {
+  group_type: 'costCentre' | 'sphere'
+  group_id: number | null
+  group_code: string
+  group_name: string
+  month_key: string
+  revenue_adjustment: number
+  cost_adjustment: number
+}
+
+/** A joint event that ended or has bookings in the period without a final settlement ("Abrechnung fehlt"). */
+export interface FinanceAnalysisMissingSettlement {
+  event_id: number
+  event_name: string
+  ends_at: string
+  /** draft = started but not finalized; null = no settlement at all */
+  status: 'draft' | null
 }
 
 export interface FinanceAnalysisData {
@@ -317,6 +369,11 @@ export interface FinanceAnalysisData {
   bankStatementPositions: FinanceAnalysisBankStatementPosition[]
   /** Event positions of all accounts — the result (and its cost centre split) ignores the account filter */
   bankEventPositions: FinanceAnalysisBankStatementPosition[]
+  /** Final partner settlements of joint events ending in the period: the adjustments in net_result. */
+  settlementAdjustments: FinanceAnalysisSettlementAdjustment[]
+  settlementBreakdown: FinanceAnalysisSettlementBreakdownItem[]
+  /** Joint events that ended in the period (up to today) without a final settlement. */
+  missingSettlements: FinanceAnalysisMissingSettlement[]
   invoices: FinanceAnalysisInvoiceItem[]
   liquidityRows: FinanceLiquidityRow[]
 }

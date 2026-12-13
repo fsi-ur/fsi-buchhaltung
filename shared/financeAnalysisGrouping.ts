@@ -3,6 +3,7 @@ import type {
   FinanceAnalysisCashCountBreakdownItem,
   FinanceAnalysisCashDiscrepancyBreakdownItem,
   FinanceAnalysisCashDiscrepancyItem,
+  FinanceAnalysisSettlementBreakdownItem,
 } from '~/types/financeAnalysis'
 
 export type FinanceAnalysisExportGrouping = 'none' | 'costCentres' | 'spheres'
@@ -157,4 +158,49 @@ export function allocateCashDiscrepancies(
       else add(split.cost_centre_id, -share, 0)
     }
   }
+}
+
+/** Takes the partners' share of joint events out of (or puts our missing share into) the closing's cost centres. */
+export function allocateSettlementAdjustments(
+  breakdown: FinanceAnalysisSettlementBreakdownItem[],
+  add: (costCentreId: number, expense: number, income: number) => void,
+) {
+  for (const item of breakdown) {
+    if (item.group_type === 'costCentre' && item.group_id !== null) add(item.group_id, item.cost_adjustment, item.revenue_adjustment)
+  }
+}
+
+export interface SettlementGroupAggregate {
+  groupLabel: string
+  monthKey: string
+  revenueAdjustment: number
+  costAdjustment: number
+  /** Effect on the result: revenue − cost adjustment. */
+  totalAmount: number
+}
+
+/** Same grouping rules as the cash count overview, for the corrections of joint events. */
+export function aggregateSettlementBreakdown(
+  breakdown: FinanceAnalysisSettlementBreakdownItem[],
+  grouping: FinanceAnalysisExportGrouping,
+  splitByMonth: boolean,
+  labels: { unassigned: string, formatGroup: (code: string, name: string) => string },
+): SettlementGroupAggregate[] {
+  const targetGroupType = grouping === 'spheres' ? 'sphere' : 'costCentre'
+  const groups = new Map<string, SettlementGroupAggregate>()
+  for (const item of breakdown.filter(entry => entry.group_type === targetGroupType)) {
+    const groupLabel = grouping === 'none'
+      ? ''
+      : item.group_id === null ? labels.unassigned : labels.formatGroup(item.group_code, item.group_name)
+    const monthKey = splitByMonth ? item.month_key : ''
+    const key = `${groupLabel}|${monthKey}`
+    const current = groups.get(key) ?? { groupLabel, monthKey, revenueAdjustment: 0, costAdjustment: 0, totalAmount: 0 }
+    current.revenueAdjustment = roundCurrency(current.revenueAdjustment + item.revenue_adjustment)
+    current.costAdjustment = roundCurrency(current.costAdjustment + item.cost_adjustment)
+    current.totalAmount = roundCurrency(current.revenueAdjustment - current.costAdjustment)
+    groups.set(key, current)
+  }
+  return [...groups.values()].sort((left, right) => (
+    left.groupLabel.localeCompare(right.groupLabel) || left.monthKey.localeCompare(right.monthKey)
+  ))
 }

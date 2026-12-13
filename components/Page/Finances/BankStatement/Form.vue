@@ -93,6 +93,7 @@
                 <button :class="styling" type="button" @click="setPositionType(i, 'invoice')">{{ t('bankStatement.types.invoice') }}</button>
                 <button :class="styling" type="button" @click="setPositionType(i, 'event')">{{ t('bankStatement.types.event') }}</button>
                 <button v-if="transferTargets(i).length" :class="styling" type="button" @click="setPositionType(i, 'transfer')">{{ t('bankStatement.types.transfer') }}</button>
+                <button v-if="settlementTransfers.length" :class="styling" type="button" @click="setPositionType(i, 'settlement')">{{ t('bankStatement.types.settlement') }}</button>
               </template>
             </MenuDropdown>
           </div>
@@ -235,16 +236,11 @@
               {{ position.receipt_id || position.invoice_id ? formatCurrency(positionEffectiveAmount(position)) : '---' }}
             </div>
             <div v-else class="shrink-0 w-24 2xl:w-auto field 2xl:order-4">
-              <input
-                type="text"
-                class="input text-right"
-                :value="displayAmount(i)"
-                inputmode="decimal"
+              <CommonCurrencyInput
+                :model-value="amountInputValue(position)"
                 :disabled="disabled"
-                @focus="onAmountFocus($event, i)"
-                @blur="onAmountBlur(i)"
-                @input="onAmountInput($event, i)"
-              >
+                @update:model-value="setAmount(position, $event)"
+              />
             </div>
           </div>
         </div>
@@ -353,7 +349,6 @@
 <script setup lang="ts">
 import type { SearchSelectOption } from '~/components/Common/SearchSelect.vue'
 import { useI18n } from '~/composables/useI18n'
-import { focusAndSelectInput, sanitizeCurrencyInput } from '~/composables/useCurrencyInput'
 import { useLocaleFormatters } from '~/composables/useLocaleFormatters'
 import { buildReturnTarget, useReturnTarget } from '~/composables/useReturnTarget'
 import { usePage } from '~/composables/usePage'
@@ -365,6 +360,7 @@ import type {
   BankStatementReceiptOption,
   BankStatementInvoiceOption,
   BankStatementEventOption,
+  BankStatementSettlementTransferOption,
   BankOpenItem,
 } from '~/types/bankStatement'
 import { useFinanceAccounts } from '~/composables/useFinanceAccounts'
@@ -432,18 +428,23 @@ function isConfirmation(position: CreateBankStatementPositionBody) {
 }
 
 function hasAmountInput(position: CreateBankStatementPositionBody) {
-  return position.position_type === 'event' || position.position_type === 'transfer' || position.position_type === 'reimbursement'
+  return position.position_type === 'event' || position.position_type === 'transfer' || position.position_type === 'reimbursement' || position.position_type === 'settlement'
 }
 
 /** Amounts typed as absolute values, the sign follows the direction (transfers, confirmations). */
 function hasDirectedAmount(position: CreateBankStatementPositionBody) {
-  return position.position_type === 'transfer' || position.position_type === 'reimbursement'
+  return position.position_type === 'transfer' || position.position_type === 'reimbursement' || position.position_type === 'settlement'
 }
 
 function isOutgoing(position: CreateBankStatementPositionBody) {
   // A confirmation goes the way the other side / the reimbursement says.
   if (isConfirmation(position) && position.link) return position.link.expected_amount < 0
   if (position.position_type === 'reimbursement') return true
+  // A settlement payment goes the way the transfer says: we pay ⇒ out, we receive ⇒ in.
+  if (position.position_type === 'settlement') {
+    const transfer = settlementTransfers.value.find(x => x.id === position.settlement_transfer_id)
+    if (transfer) return transfer.amount < 0
+  }
   if (position.amount && position.amount !== 0) return position.amount < 0
   return pendingOutgoing.get(position) ?? true
 }
@@ -536,11 +537,11 @@ const members = ref<FinanceMemberOption[]>([])
 const receipts = ref<BankStatementReceiptOption[]>([])
 const invoices = ref<BankStatementInvoiceOption[]>([])
 const events = ref<BankStatementEventOption[]>([])
+const settlementTransfers = ref<BankStatementSettlementTransferOption[]>([])
 
 const checkedByQuery = ref('')
 const openTypeIndex = ref<number | null>(null)
 const entityQueries = ref<Record<number, string>>({})
-const focusedAmountIndex = ref<number | null>(null)
 
 const statementDateInput = computed({
   get: () => form.value.statement_date || '',
@@ -588,12 +589,13 @@ const validationErrors = computed(() => {
   if (form.value.positions.some(p =>
     (p.position_type === 'receipt' && !p.receipt_id) ||
     (p.position_type === 'invoice' && !p.invoice_id) ||
-    (p.position_type === 'event' && !p.event_id)
+    (p.position_type === 'event' && !p.event_id) ||
+    (p.position_type === 'settlement' && !p.settlement_transfer_id)
   )) errors.push(t('bankStatement.required.eachPositionEntity'))
   if (form.value.positions.some(p => p.position_type === 'transfer' && !p.linked_position_id && (!p.counter_account_id || p.counter_account_id === form.value.account_id))) {
     errors.push(t('bankStatement.required.eachTransferAccount'))
   }
-  if (form.value.positions.some(p => (p.position_type === 'transfer' || p.position_type === 'reimbursement') && !p.amount)) {
+  if (form.value.positions.some(p => (p.position_type === 'transfer' || p.position_type === 'reimbursement' || p.position_type === 'settlement') && !p.amount)) {
     errors.push(t('bankStatement.required.eachTransferAmount'))
   }
   if (form.value.positions.some(p => !p.position_date)) {
@@ -635,15 +637,21 @@ function invoiceLabel(inv: BankStatementInvoiceOption) {
   return `${formatDate(inv.invoice_date)} - ${number} - ${company} (${formatCurrency(inv.total_amount)})`
 }
 
+function settlementTransferLabel(transfer: BankStatementSettlementTransferOption) {
+  return `${transfer.event_name}: ${transfer.from_label} → ${transfer.to_label} (${formatCurrency(transfer.amount)})`
+}
+
 function entityPlaceholder(type: BankStatementPositionType) {
   if (type === 'receipt') return t('bankStatement.receiptPlaceholder')
   if (type === 'invoice') return t('bankStatement.invoicePlaceholder')
+  if (type === 'settlement') return t('bankStatement.settlementPlaceholder')
   return t('bankStatement.eventPlaceholder')
 }
 
 function entityEmptyText(type: BankStatementPositionType) {
   if (type === 'receipt') return t('bankStatement.noReceipts')
   if (type === 'invoice') return t('bankStatement.noInvoices')
+  if (type === 'settlement') return t('bankStatement.noSettlementTransfers')
   return t('bankStatement.noEvents')
 }
 
@@ -667,6 +675,17 @@ function entityOptionsFor(index: number): SearchSelectOption<unknown>[] {
       value: inv,
     }))
   }
+  if (position.position_type === 'settlement') {
+    const taken = new Set(form.value.positions.filter(p => p !== position).map(p => p.settlement_transfer_id).filter(Boolean))
+    return settlementTransfers.value
+      .filter(transfer => !taken.has(transfer.id))
+      .map(transfer => ({
+        key: transfer.id,
+        label: settlementTransferLabel(transfer),
+        searchText: [transfer.event_name, transfer.from_label, transfer.to_label].join(' '),
+        value: transfer,
+      }))
+  }
   return events.value.map(e => ({
     key: e.id,
     label: `${e.name} | ${formatDateTime(e.starts_at)}`,
@@ -689,6 +708,9 @@ function selectedEntityLabel(index: number) {
   } else if (position.position_type === 'event' && position.event_id) {
     const e = events.value.find(x => x.id === position.event_id)
     if (e) return `${e.name} | ${formatDateTime(e.starts_at)}`
+  } else if (position.position_type === 'settlement' && position.settlement_transfer_id) {
+    const transfer = settlementTransfers.value.find(x => x.id === position.settlement_transfer_id)
+    if (transfer) return settlementTransferLabel(transfer)
   }
   return ''
 }
@@ -704,6 +726,7 @@ function setPositionType(index: number, type: BankStatementPositionType) {
   position.counter_account_id = null
   position.linked_position_id = null
   position.reimbursement_id = null
+  position.settlement_transfer_id = null
   position.link = null
   position.amount = 0
   entityQueries.value[index] = ''
@@ -727,6 +750,13 @@ function selectEntity(index: number, value: unknown) {
     entityQueries.value[index] = invoiceLabel(inv)
     return
   }
+  if (position.position_type === 'settlement') {
+    const transfer = value as BankStatementSettlementTransferOption
+    position.settlement_transfer_id = transfer.id
+    position.amount = transfer.amount
+    entityQueries.value[index] = settlementTransferLabel(transfer)
+    return
+  }
   const e = value as BankStatementEventOption
   position.event_id = e.id
   entityQueries.value[index] = `${e.name} | ${formatDateTime(e.starts_at)}`
@@ -738,7 +768,8 @@ function clearEntity(index: number) {
   position.receipt_id = null
   position.invoice_id = null
   position.event_id = null
-  if (position.position_type === 'event') position.amount = 0
+  position.settlement_transfer_id = null
+  if (position.position_type === 'event' || position.position_type === 'settlement') position.amount = 0
   entityQueries.value[index] = ''
 }
 
@@ -752,6 +783,7 @@ function addPosition() {
     counter_account_id: null,
     linked_position_id: null,
     reimbursement_id: null,
+    settlement_transfer_id: null,
     amount: 0,
     notes: null,
   })
@@ -759,47 +791,22 @@ function addPosition() {
 
 function removePosition(index: number) {
   form.value.positions.splice(index, 1)
-  if (focusedAmountIndex.value === index) focusedAmountIndex.value = null
-  else if (focusedAmountIndex.value !== null && focusedAmountIndex.value > index) {
-    focusedAmountIndex.value -= 1
+}
+
+/** Directed positions are entered as a positive amount; the direction gives the sign. */
+function amountInputValue(position: CreateBankStatementPositionBody) {
+  if (position.amount === null || position.amount === undefined) return null
+  return hasDirectedAmount(position) ? Math.abs(position.amount) : position.amount
+}
+
+function setAmount(position: CreateBankStatementPositionBody, amount: number | null) {
+  if (amount === null) {
+    position.amount = null
+    return
   }
-}
-
-function displayAmount(index: number) {
-  const position = form.value.positions[index]
-  if (!position) return ''
-  const value = hasDirectedAmount(position) && position.amount !== null && position.amount !== undefined
-    ? Math.abs(position.amount)
-    : position.amount
-  if (focusedAmountIndex.value === index) return value !== null && value !== undefined ? String(value) : ''
-  if (value === null || value === undefined) return ''
-  return formatCurrency(Number(value))
-}
-
-function onAmountFocus(event: FocusEvent, index: number) {
-  focusedAmountIndex.value = index
-  focusAndSelectInput(event)
-}
-
-function onAmountInput(event: Event, index: number) {
-  const value = sanitizeCurrencyInput((event.target as HTMLInputElement).value)
-  const parsed = parseFloat(value)
-  const position = form.value.positions[index]
-  if (!position) return
-  const amount = Number.isNaN(parsed) ? 0 : parsed
   position.amount = hasDirectedAmount(position)
     ? (isOutgoing(position) ? -Math.abs(amount) : Math.abs(amount))
     : amount
-  ;(event.target as HTMLInputElement).value = value
-}
-
-function onAmountBlur(index: number) {
-  if (focusedAmountIndex.value === index) focusedAmountIndex.value = null
-  const position = form.value.positions[index]
-  if (!position) return
-  if (position.amount !== null && position.amount !== undefined) {
-    position.amount = Number(Number(position.amount).toFixed(2))
-  }
 }
 
 function buildDraftMeta() {
@@ -903,6 +910,7 @@ async function loadSupportData() {
     receipts.value = optionsRes.receipts
     invoices.value = optionsRes.invoices
     events.value = optionsRes.events
+    settlementTransfers.value = optionsRes.settlementTransfers
   }
 }
 
@@ -919,6 +927,9 @@ function syncEntityQueryLabels() {
     } else if (position.position_type === 'event' && position.event_id) {
       const e = events.value.find(x => x.id === position.event_id)
       if (e) entityQueries.value[index] = `${e.name} | ${formatDateTime(e.starts_at)}`
+    } else if (position.position_type === 'settlement' && position.settlement_transfer_id) {
+      const transfer = settlementTransfers.value.find(x => x.id === position.settlement_transfer_id)
+      if (transfer) entityQueries.value[index] = settlementTransferLabel(transfer)
     }
   })
 }
@@ -927,7 +938,7 @@ watch([members, () => form.value.checked_by], () => {
   checkedByQuery.value = selectedMemberLabel(Number(form.value.checked_by || 0))
 }, { immediate: true })
 
-watch([receipts, invoices, events, () => form.value.positions], syncEntityQueryLabels, { immediate: true })
+watch([receipts, invoices, events, settlementTransfers, () => form.value.positions], syncEntityQueryLabels, { immediate: true })
 
 onMounted(() => {
   if (!form.value.positions.length) addPosition()

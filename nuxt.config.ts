@@ -1,4 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
+import { DEFAULT_APP_NAME } from './shared/appName'
+
+const appName = process.env.APP_NAME?.trim() || DEFAULT_APP_NAME
 
 export default defineNuxtConfig({
   compatibilityDate: '2025-12-05',
@@ -7,6 +10,7 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
   runtimeConfig: {
     public: {
+      appName,
       cashRegisterMode: process.env.CASH_REGISTER_MODE || 'standalone',
       vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
     },
@@ -37,8 +41,8 @@ export default defineNuxtConfig({
       suppressWarnings: true,
     },
     manifest: {
-      name: 'FSi Portal',
-      short_name: 'FSi Portal',
+      name: appName,
+      short_name: appName,
       theme_color: '#ffffff',
       background_color: '#ffffff',
       display: 'standalone',

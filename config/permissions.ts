@@ -52,6 +52,9 @@ export type PermissionKey =
   | 'bank_statements.view'
   | 'bank_statements.edit'
   | 'bank_statements.unlock'
+  | 'settlements.view'
+  | 'settlements.edit'
+  | 'settlements.unlock'
   | 'notifications.view'
   | 'notifications.send'
   | 'settings.notifications.manage'
@@ -129,6 +132,9 @@ export const PERMISSIONS: PermissionDefinition[] = [
   { key: 'bank_statements.view', labelKey: 'permissions.items.bankStatementsView', categoryKey: 'permissions.categories.bankStatements' },
   { key: 'bank_statements.edit', labelKey: 'permissions.items.bankStatementsEdit', categoryKey: 'permissions.categories.bankStatements' },
   { key: 'bank_statements.unlock', labelKey: 'permissions.items.bankStatementsUnlock', categoryKey: 'permissions.categories.bankStatements' },
+  { key: 'settlements.view', labelKey: 'permissions.items.settlementsView', categoryKey: 'permissions.categories.settlements' },
+  { key: 'settlements.edit', labelKey: 'permissions.items.settlementsEdit', categoryKey: 'permissions.categories.settlements' },
+  { key: 'settlements.unlock', labelKey: 'permissions.items.settlementsUnlock', categoryKey: 'permissions.categories.settlements' },
   { key: 'notifications.view', labelKey: 'permissions.items.notificationsView', categoryKey: 'permissions.categories.notifications' },
   { key: 'notifications.send', labelKey: 'permissions.items.notificationsSend', categoryKey: 'permissions.categories.notifications' },
   { key: 'settings.notifications.manage', labelKey: 'permissions.items.settingsNotificationsManage', categoryKey: 'permissions.categories.notifications' },
@@ -167,6 +173,9 @@ export const implied: Partial<Record<PermissionKey, PermissionKey[]>> = {
   'reimbursements.unlock': ['reimbursements.edit'],
   'cash_counts.unlock': ['cash_counts.edit'],
   'bank_statements.unlock': ['bank_statements.edit'],
+  'settlements.view': ['events.view', 'events.access', 'companies.view'],
+  'settlements.edit': ['settlements.view'],
+  'settlements.unlock': ['settlements.edit'],
   'cash_counts.view': ['spheres.view', 'cost_centres.view'],
   'cash_counts.edit': ['cash_counts.view'],
   'budgets.view': ['cost_centres.view'],

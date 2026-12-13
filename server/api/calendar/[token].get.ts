@@ -20,6 +20,7 @@ import {
   type IcsFeedTaskDeadline,
 } from '~/server/utils/icsFeed'
 import { addMinutesToLocalDateTime, nowLocalDateTime } from '~/shared/time'
+import { loadAssociationShortName } from '~/server/utils/association'
 import { getAppTimeZone } from '~/server/utils/time'
 
 const TASK_STATUS_LABELS: Record<CalendarTaskStatus, string> = {
@@ -117,7 +118,7 @@ export default defineEventHandler(async (event) => {
     )
     : null
 
-  const host = getRequestHost(event) || 'fsi-buchhaltung.local'
+  const host = getRequestHost(event) || 'vereinsportal.local'
 
   const icsEvents: IcsFeedEvent[] = events.map(row => ({
     id: row.id,
@@ -178,13 +179,13 @@ export default defineEventHandler(async (event) => {
     shifts: icsShifts,
     tasks: icsTasks,
     appointments: icsAppointments,
-    calendarName: 'FSi Kalender',
+    calendarName: ['Kalender', await loadAssociationShortName()].filter(Boolean).join(' '),
     host,
     timeZone,
   })
 
   setHeader(event, 'Content-Type', 'text/calendar; charset=utf-8')
-  setHeader(event, 'Content-Disposition', 'inline; filename="fsi-kalender.ics"')
+  setHeader(event, 'Content-Disposition', 'inline; filename="kalender.ics"')
   setHeader(event, 'Cache-Control', 'private, max-age=300')
 
   return ics

@@ -69,6 +69,7 @@
       <PageFinancesAnalysisSummaryCards
         :summary="analysis.summary"
         :reconciliation="analysis.reconciliation"
+        :missing-settlements="analysis.missingSettlements"
         :receipt-status-labels="filters.receiptStatusLabels.value"
         @show-discrepancies="showDiscrepancies"
       />

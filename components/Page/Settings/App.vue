@@ -663,7 +663,7 @@ async function downloadFiles() {
   try {
     const link = document.createElement('a')
     link.href = `/api/settings/app/files?download=${Date.now()}`
-    link.download = 'fsi-buchhaltung-files.tar'
+    link.download = 'buchhaltung-files.tar'
     link.click()
     toast.success(t('settings.app.filesDownloadSuccess'))
   } catch (err) {

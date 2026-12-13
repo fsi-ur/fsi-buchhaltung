@@ -24,7 +24,11 @@
       :empty-text="t('event.none')"
       :can-open-row="entry => canOpenEvent(entry.id)"
       @row-open="openEvent($event.id)"
-    />
+    >
+      <template #cell-settlement="{ row }">
+        <CommonStatusBadge v-if="settlementBadge(row)" v-bind="settlementBadge(row)!" />
+      </template>
+    </CommonAdvancedTable>
   </CommonPageTableCard>
 </template>
 
@@ -37,6 +41,7 @@ import { useLocaleFormatters } from '~/composables/useLocaleFormatters'
 import { usePage } from '~/composables/usePage'
 import { buildReturnTarget, cloneReturnTarget } from '~/composables/useReturnTarget'
 import type { Event } from '~/types/event'
+import { isLocalDate } from '~/shared/time'
 import type { EventPlanningTabKey } from './planning/types'
 
 const props = defineProps<{
@@ -47,6 +52,7 @@ const { setPage } = usePage()
 const { hasPermission, resolveFlag, isSimulating } = useAuth()
 const { t } = useI18n()
 const { formatDateTime } = useLocaleFormatters()
+const { today: appToday } = useAppTimeZone()
 
 const canEdit = computed(() => hasPermission('events.edit'))
 const resolvedReturnTarget = computed(() => cloneReturnTarget(props.returnTarget) ?? buildReturnTarget('Events'))
@@ -115,6 +121,14 @@ const columns = computed<AdvancedTableColumn<Event>[]>(() => [
     mobileLabel: true,
     mobileMinBreakpoint: 'lg',
   },
+  ...(showSettlementColumn.value
+    ? [{
+        key: 'settlement',
+        label: t('event.planning.tabs.settlement'),
+        getValue: (row: Event) => settlementBadge(row)?.label ?? '',
+        mobileLabel: true,
+      } satisfies AdvancedTableColumn<Event>]
+    : []),
   {
     key: 'cost_centres',
     label: t('event.costCentres'),
@@ -140,6 +154,22 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+// Only worth a column once there is a joint event to settle.
+const showSettlementColumn = computed(() =>
+  hasPermission('settlements.view') && events.value.some(row => row.is_joint_event || row.settlement_status !== null),
+)
+
+/** Same states as the badge in the event workspace (open transfers are only known there). */
+function settlementBadge(row: Event): { tone: 'success' | 'base' | 'danger' | 'baseMuted', label: string } | null {
+  if (row.settlement_status === 'final') return { tone: 'success', label: t('eventSettlement.badge.final') }
+  if (row.settlement_status === 'draft') return { tone: 'base', label: t('eventSettlement.badge.draft') }
+  if (!row.is_joint_event) return null
+  const end = String(row.ends_at || '').slice(0, 10)
+  return isLocalDate(end) && end < appToday()
+    ? { tone: 'danger', label: t('eventSettlement.badge.missing') }
+    : { tone: 'baseMuted', label: t('event.jointEvent') }
+}
 
 function organizerSummary(entry: Event) {
   const subdivisions = entry.subdivision_organizers.map(organizer => `${organizer.code} - ${organizer.name}`)

@@ -12,7 +12,7 @@ export default defineEventHandler(async (event) => {
     const date = await appTodayLocalDate()
 
     setHeader(event, 'Content-Type', 'application/octet-stream')
-    setHeader(event, 'Content-Disposition', `attachment; filename="fsi-buchhaltung-db-${date}.json.enc"`)
+    setHeader(event, 'Content-Disposition', `attachment; filename="buchhaltung-db-${date}.json.enc"`)
     setHeader(event, 'Cache-Control', 'no-store')
 
     return sendStream(event, createEncryptedDatabaseSnapshotStream(body?.password))

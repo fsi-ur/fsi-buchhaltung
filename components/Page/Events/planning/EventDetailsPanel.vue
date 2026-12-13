@@ -44,6 +44,19 @@
             @input="form.expected_guests = ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value)"
           >
         </div>
+
+        <label class="flex items-start gap-3 md:col-span-2" :class="disabled ? '' : 'cursor-pointer'">
+          <CommonToggleSwitch
+            v-model="form.is_joint_event"
+            class="mt-0.5"
+            :label="t('event.jointEvent')"
+            :disabled="disabled"
+          />
+          <span>
+            <span class="block text-sm font-medium text-base-800">{{ t('event.jointEvent') }}</span>
+            <span class="block text-xs text-base-500">{{ t('event.jointEventHint') }}</span>
+          </span>
+        </label>
       </div>
     </section>
 

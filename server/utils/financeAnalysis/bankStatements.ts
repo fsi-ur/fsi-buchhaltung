@@ -38,8 +38,11 @@ export async function loadFinanceAnalysisBankStatementPositions(
         OR (bsp.position_type = 'event' AND EXISTS (
           SELECT 1 FROM event_cost_centre_splits eccs WHERE eccs.event_id = bsp.event_id AND eccs.cost_centre_id IN (${placeholders})
         ))
+        OR (bsp.position_type = 'settlement' AND EXISTS (
+          SELECT 1 FROM event_cost_centre_splits eccs WHERE eccs.event_id = sst.event_id AND eccs.cost_centre_id IN (${placeholders})
+        ))
       )`
-    params.push(...costCentreIds, ...costCentreIds, ...costCentreIds)
+    params.push(...costCentreIds, ...costCentreIds, ...costCentreIds, ...costCentreIds)
   }
 
   const rows: any[] = await query(
@@ -52,7 +55,7 @@ export async function loadFinanceAnalysisBankStatementPositions(
       bsp.notes,
       bsp.receipt_id,
       bsp.invoice_id,
-      bsp.event_id,
+      COALESCE(bsp.event_id, sst.event_id) AS event_id,
       bsp.counter_account_id,
       bsp.linked_position_id,
       EXISTS (SELECT 1 FROM bank_statement_positions conf WHERE conf.linked_position_id = bsp.id) AS is_confirmed,
@@ -68,6 +71,7 @@ export async function loadFinanceAnalysisBankStatementPositions(
       i.invoice_number,
       ic.name AS invoice_company,
       e.name AS event_name,
+      CONCAT(sev.name, ': ', spf.label, ' → ', spt.label) AS settlement_label,
       ${BANK_POSITION_AMOUNT_SQL} AS signed_amount
     FROM bank_statement_positions bsp
     INNER JOIN bank_statements bs ON bs.id = bsp.bank_statement_id
@@ -81,6 +85,11 @@ export async function loadFinanceAnalysisBankStatementPositions(
     LEFT JOIN events e ON e.id = bsp.event_id
     LEFT JOIN reimbursements rreimb ON rreimb.id = bsp.reimbursement_id
     LEFT JOIN members rm ON rm.id = rreimb.paid_by
+    LEFT JOIN event_settlement_transfers st ON st.id = bsp.settlement_transfer_id
+    LEFT JOIN event_settlement_partners spf ON spf.id = st.from_partner_id
+    LEFT JOIN event_settlement_partners spt ON spt.id = st.to_partner_id
+    LEFT JOIN event_settlements sst ON sst.id = st.settlement_id
+    LEFT JOIN events sev ON sev.id = sst.event_id
     WHERE bsp.position_date BETWEEN ? AND ?
       ${costCentreCondition}
     ORDER BY bsp.position_date DESC, bsp.id DESC
@@ -89,7 +98,7 @@ export async function loadFinanceAnalysisBankStatementPositions(
   )
 
   const splitsByEventId = await loadEventCostCentreSplits(
-    rows.filter(row => row.position_type === 'event').map(row => Number(row.event_id)),
+    rows.filter(row => row.position_type === 'event' || row.position_type === 'settlement').map(row => Number(row.event_id)),
   )
 
   const result: FinanceAnalysisBankStatementPosition[] = []
@@ -115,7 +124,9 @@ export async function loadFinanceAnalysisBankStatementPositions(
           ? (counterAccountName ?? '')
           : positionType === 'reimbursement'
             ? String(row.reimbursement_member || '')
-            : String(row.event_name || '')
+            : positionType === 'settlement'
+              ? String(row.settlement_label || '')
+              : String(row.event_name || '')
 
     const base = {
       id: Number(row.id),

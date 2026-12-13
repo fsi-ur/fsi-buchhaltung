@@ -1,7 +1,7 @@
 import { defineEventHandler, getQuery } from 'h3'
 import { query } from '~/server/utils/db'
 import { hasPermission, requirePermission } from '~/server/utils/api/guards'
-import type { BankStatementReceiptOption, BankStatementInvoiceOption, BankStatementEventOption } from '~/types/bankStatement'
+import type { BankStatementReceiptOption, BankStatementInvoiceOption, BankStatementEventOption, BankStatementSettlementTransferOption } from '~/types/bankStatement'
 import { internalError } from '~/server/utils/api/errors'
 
 interface OptionsSuccess {
@@ -9,6 +9,8 @@ interface OptionsSuccess {
   receipts: BankStatementReceiptOption[]
   invoices: BankStatementInvoiceOption[]
   events: BankStatementEventOption[]
+  /** Open bank transfers of partner settlements from or to us (plus those this statement already pays). */
+  settlementTransfers: BankStatementSettlementTransferOption[]
 }
 
 interface OptionsError {
@@ -83,8 +85,36 @@ export default defineEventHandler(async (event): Promise<OptionsResponse> => {
       ORDER BY e.starts_at DESC, e.id DESC
     `)
 
+    // Settlement transfers by bank (or not yet paid in cash) that involve us and no other statement pays yet.
+    const settlementTransfers = await query(`
+      SELECT t.id, e.id AS event_id, e.name AS event_name, pf.label AS from_label, pt.label AS to_label,
+        CASE WHEN pt.is_self = 1 THEN t.amount ELSE -t.amount END AS signed_amount
+      FROM event_settlement_transfers t
+      INNER JOIN event_settlement_partners pf ON pf.id = t.from_partner_id
+      INNER JOIN event_settlement_partners pt ON pt.id = t.to_partner_id
+      INNER JOIN event_settlements s ON s.id = t.settlement_id
+      INNER JOIN events e ON e.id = s.event_id
+      WHERE t.method IN ('bank', 'any') AND t.settled_on IS NULL
+        AND (pf.is_self = 1 OR pt.is_self = 1)
+        AND NOT EXISTS (
+          SELECT 1 FROM bank_statement_positions bsp
+          WHERE bsp.settlement_transfer_id = t.id
+          ${currentStatementId ? 'AND bsp.bank_statement_id <> ?' : ''}
+        )
+        ${canEdit ? '' : 'AND t.id IN (SELECT settlement_transfer_id FROM bank_statement_positions WHERE bank_statement_id = ?)'}
+      ORDER BY e.ends_at DESC, t.id ASC
+    `, [...(currentStatementId ? [currentStatementId] : []), ...viewerParams])
+
     return {
       ok: true,
+      settlementTransfers: settlementTransfers.map((row: any) => ({
+        id: Number(row.id),
+        event_id: Number(row.event_id),
+        event_name: String(row.event_name),
+        from_label: String(row.from_label),
+        to_label: String(row.to_label),
+        amount: Number(row.signed_amount),
+      })),
       receipts: receipts.map((r: any) => ({
         id: Number(r.id),
         receipt_date: String(r.receipt_date),

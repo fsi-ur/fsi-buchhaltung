@@ -1,7 +1,7 @@
 import { roundFinanceCurrency } from '~/server/utils/financeAnalysis/filters'
 import type { FinanceAnalysisReconciliation, FinanceLiquidityRow } from '~/types/financeAnalysis'
 
-type MoneyBucket = 'receipts' | 'invoices' | 'events' | 'discrepancies' | 'other'
+type MoneyBucket = 'receipts' | 'invoices' | 'events' | 'discrepancies' | 'settlements' | 'other'
 
 function bucketOf(row: FinanceLiquidityRow): MoneyBucket {
   switch (row.type) {
@@ -17,6 +17,10 @@ function bucketOf(row: FinanceLiquidityRow): MoneyBucket {
       return 'events'
     case 'bankDifference':
       return 'discrepancies'
+    // Partner settlement payments are liquidity only: the result books the adjustments instead.
+    case 'bankSettlement':
+    case 'cashSettlement':
+      return 'settlements'
     case 'cashCountRegister':
     case 'registerCheck':
       // A register's first count is no difference — the money simply appears in the books.
@@ -33,6 +37,8 @@ export interface ReconciliationBookedAmounts {
   invoiceTotal: number
   eventRevenueTotal: number
   discrepancyTotal: number
+  /** Net effect of the partner-settlement adjustments on the result (revenue − cost adjustment). */
+  settlementTotal?: number
 }
 
 /**
@@ -51,7 +57,7 @@ export function buildFinanceReconciliation(
   moneyChange: number,
   hasCostCentreFilter: boolean,
 ): FinanceAnalysisReconciliation {
-  const moved: Record<MoneyBucket, number> = { receipts: 0, invoices: 0, events: 0, discrepancies: 0, other: 0 }
+  const moved: Record<MoneyBucket, number> = { receipts: 0, invoices: 0, events: 0, discrepancies: 0, settlements: 0, other: 0 }
   let previousTotal = 0
 
   for (const row of ledgerRows) {
@@ -65,6 +71,7 @@ export function buildFinanceReconciliation(
   const invoiceTiming = roundFinanceCurrency(moved.invoices - booked.invoiceTotal)
   const eventDifference = roundFinanceCurrency(moved.events - booked.eventRevenueTotal)
   const discrepancyDifference = roundFinanceCurrency(moved.discrepancies - booked.discrepancyTotal)
+  const settlementDifference = roundFinanceCurrency(moved.settlements - (booked.settlementTotal ?? 0))
   const netResult = roundFinanceCurrency(booked.netResult)
   const change = roundFinanceCurrency(moneyChange)
 
@@ -74,9 +81,10 @@ export function buildFinanceReconciliation(
     invoice_timing: invoiceTiming,
     event_difference: eventDifference,
     discrepancy_difference: discrepancyDifference,
+    settlement_difference: settlementDifference,
     // The remainder, so the bridge always adds up — also absorbs any gap between the ledger and
     // the separately computed opening/closing balances.
-    other: roundFinanceCurrency(change - netResult - receiptTiming - invoiceTiming - eventDifference - discrepancyDifference),
+    other: roundFinanceCurrency(change - netResult - receiptTiming - invoiceTiming - eventDifference - discrepancyDifference - settlementDifference),
     money_change: change,
     has_cost_centre_filter: hasCostCentreFilter,
   }

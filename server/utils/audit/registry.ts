@@ -48,6 +48,7 @@ const WIKI_ARTICLE_REF: AuditReferenceDefinition = { table: 'wiki_articles', lab
 const WIKI_SPACE_REF: AuditReferenceDefinition = { table: 'wiki_spaces', labelColumns: ['title'] }
 const ASSOCIATION_PROFILE_REF: AuditReferenceDefinition = { table: 'association_profiles', labelColumns: ['name'] }
 const FINANCE_ACCOUNT_REF: AuditReferenceDefinition = { table: 'finance_accounts', labelColumns: ['name'] }
+const SETTLEMENT_PARTNER_REF: AuditReferenceDefinition = { table: 'event_settlement_partners', labelColumns: ['label'] }
 
 export const AUDIT_TABLES: Record<string, AuditTableDefinition> = {
   // --- finances ---------------------------------------------------------
@@ -162,6 +163,7 @@ export const AUDIT_TABLES: Record<string, AuditTableDefinition> = {
       event_id: EVENT_REF,
       counter_account_id: FINANCE_ACCOUNT_REF,
       reimbursement_id: { table: 'reimbursements', labelColumns: ['account_holder'] },
+      settlement_transfer_id: { table: 'event_settlement_transfers', labelColumns: ['amount'] },
     },
   },
   bank_discrepancy_bookings: {
@@ -171,6 +173,50 @@ export const AUDIT_TABLES: Record<string, AuditTableDefinition> = {
     viewPermissions: ['bank_statements.view'],
     parent: { table: 'bank_statement_positions', foreignKey: 'bank_statement_position_id' },
     references: { sphere_id: SPHERE_REF, cost_centre_id: COST_CENTRE_REF, confirmed_by: USER_REF },
+  },
+  event_settlements: {
+    table: 'event_settlements',
+    labelKey: 'audit.entities.eventSettlement',
+    domain: 'finances',
+    viewPermissions: ['settlements.view'],
+    references: { event_id: EVENT_REF, finalized_by: USER_REF, issued_by_partner_id: SETTLEMENT_PARTNER_REF },
+    // The raw till payload of the last import: large and only used for the re-import diff.
+    ignoredColumns: ['register_snapshot'],
+    openPage: { page: 'EventCreate', metaKey: 'eventId' },
+  },
+  event_settlement_partners: {
+    table: 'event_settlement_partners',
+    labelKey: 'audit.entities.eventSettlementPartner',
+    domain: 'finances',
+    viewPermissions: ['settlements.view'],
+    parent: { table: 'event_settlements', foreignKey: 'settlement_id' },
+    references: { company_id: COMPANY_REF },
+    describe: state => state.label ?? null,
+  },
+  event_settlement_revenue_lines: {
+    table: 'event_settlement_revenue_lines',
+    labelKey: 'audit.entities.eventSettlementRevenueLine',
+    domain: 'finances',
+    viewPermissions: ['settlements.view'],
+    parent: { table: 'event_settlements', foreignKey: 'settlement_id' },
+    describe: state => state.name ?? null,
+  },
+  event_settlement_cost_lines: {
+    table: 'event_settlement_cost_lines',
+    labelKey: 'audit.entities.eventSettlementCostLine',
+    domain: 'finances',
+    viewPermissions: ['settlements.view'],
+    parent: { table: 'event_settlement_partners', foreignKey: 'partner_id' },
+    references: { partner_id: SETTLEMENT_PARTNER_REF },
+    describe: state => state.description ?? null,
+  },
+  event_settlement_transfers: {
+    table: 'event_settlement_transfers',
+    labelKey: 'audit.entities.eventSettlementTransfer',
+    domain: 'finances',
+    viewPermissions: ['settlements.view'],
+    parent: { table: 'event_settlements', foreignKey: 'settlement_id' },
+    references: { from_partner_id: SETTLEMENT_PARTNER_REF, to_partner_id: SETTLEMENT_PARTNER_REF, settled_by: MEMBER_REF },
   },
   finance_accounts: {
     table: 'finance_accounts',

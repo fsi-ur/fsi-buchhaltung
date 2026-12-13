@@ -78,6 +78,7 @@ const lines = computed(() => ([
   { key: 'invoiceTiming', value: props.reconciliation.invoice_timing },
   { key: 'eventDifference', value: props.reconciliation.event_difference },
   { key: 'discrepancyDifference', value: props.reconciliation.discrepancy_difference },
+  { key: 'settlementDifference', value: props.reconciliation.settlement_difference },
   { key: 'other', value: props.reconciliation.other },
 ])
   .filter(line => line.value !== 0)

@@ -200,30 +200,12 @@
 
                     <div class="space-y-1">
                       <label class="text-xs text-base-600 md:hidden">{{ t('budget.expenses') }}</label>
-                      <input
-                        :value="displayCurrencyField(costCentre.id, 'expense_amount')"
-                        type="text"
-                        class="input text-right"
-                        inputmode="decimal"
-                        :disabled="!canEdit"
-                        @focus="onCurrencyFocus($event, costCentre.id, 'expense_amount')"
-                        @blur="onCurrencyBlur(costCentre.id, 'expense_amount')"
-                        @input="onCurrencyInput($event, costCentre.id, 'expense_amount')"
-                      >
+                      <CommonCurrencyInput v-model="ownLine(costCentre.id).expense_amount" :disabled="!canEdit" />
                     </div>
 
                     <div class="space-y-1">
                       <label class="text-xs text-base-600 md:hidden">{{ t('budget.income') }}</label>
-                      <input
-                        :value="displayCurrencyField(costCentre.id, 'income_amount')"
-                        type="text"
-                        class="input text-right"
-                        inputmode="decimal"
-                        :disabled="!canEdit"
-                        @focus="onCurrencyFocus($event, costCentre.id, 'income_amount')"
-                        @blur="onCurrencyBlur(costCentre.id, 'income_amount')"
-                        @input="onCurrencyInput($event, costCentre.id, 'income_amount')"
-                      >
+                      <CommonCurrencyInput v-model="ownLine(costCentre.id).income_amount" :disabled="!canEdit" />
                     </div>
 
                     <div class="col-span-2 flex items-center justify-between md:col-span-1 md:block md:pr-2 md:text-right">
@@ -298,7 +280,6 @@
 import { computed, nextTick, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import { useAuth } from '~/composables/useAuth'
-import { focusAndSelectInput, sanitizeCurrencyInput } from '~/composables/useCurrencyInput'
 import { useI18n } from '~/composables/useI18n'
 import { useLocaleFormatters } from '~/composables/useLocaleFormatters'
 import { usePage } from '~/composables/usePage'
@@ -358,7 +339,6 @@ const isLoadingBudget = ref(false)
 const isSaving = ref(false)
 const isDownloadingPdf = ref(false)
 const form = ref<BudgetEditorForm>(createEmptyBudgetForm())
-const focusedField = ref<string | null>(null)
 const generalNotesRef = ref<HTMLTextAreaElement | null>(null)
 const lineNotesRefs = ref<Record<number, HTMLTextAreaElement | null>>({})
 const headerSentinelRef = ref<HTMLElement | null>(null)
@@ -656,34 +636,6 @@ function ownLine(costCentreId: number) {
   const created = { cost_centre_id: costCentreId, expense_amount: 0, income_amount: 0, notes: '' }
   form.value.lines.push(created)
   return created
-}
-
-function fieldFocusKey(costCentreId: number, field: BudgetAmountField) {
-  return `${costCentreId}:${field}`
-}
-
-function displayCurrencyField(costCentreId: number, field: BudgetAmountField) {
-  const value = ownLine(costCentreId)[field]
-  if (focusedField.value === fieldFocusKey(costCentreId, field)) return String(value)
-  return formatCurrency(value)
-}
-
-function onCurrencyFocus(event: FocusEvent, costCentreId: number, field: BudgetAmountField) {
-  focusedField.value = fieldFocusKey(costCentreId, field)
-  focusAndSelectInput(event)
-}
-
-function onCurrencyInput(event: Event, costCentreId: number, field: BudgetAmountField) {
-  const value = sanitizeCurrencyInput((event.target as HTMLInputElement).value)
-  const parsed = parseFloat(value)
-  ownLine(costCentreId)[field] = Number.isNaN(parsed) ? 0 : parsed
-  ;(event.target as HTMLInputElement).value = value
-}
-
-function onCurrencyBlur(costCentreId: number, field: BudgetAmountField) {
-  focusedField.value = null
-  const line = ownLine(costCentreId)
-  line[field] = Number(Number(line[field]).toFixed(2))
 }
 
 function getPeriodBounds(year: number, semester: BudgetSemester) {

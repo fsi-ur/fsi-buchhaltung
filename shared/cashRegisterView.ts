@@ -92,10 +92,28 @@ export interface CashRegisterEventTotals {
   totalIncome: number
 }
 
+/**
+ * What the partner settlement of a joint event takes over from the till (optional; a kassensystem
+ * without it simply offers no import). Whole event. Σ items.revenue + otherSales = revenueCash + revenueCard.
+ */
+export interface CashRegisterSettlementSource {
+  /** One line per item and price (revenue = quantity × unitPrice); several prices → several lines. */
+  items: Array<{ key: string, name: string, quantity: number, unitPrice: number, revenue: number }>
+  otherSales: number
+  revenueCash: number
+  revenueCard: number
+  deposit: { cash: number, card: number }
+  donations: { cash: number, card: number }
+  payments: { cash: number, card: number }
+  card: { feesActual: number, feesEstimated: number, payout: number }
+  stands: Array<{ key: string, name: string, revenue: number, cash: number, card: number }>
+}
+
 export interface CashRegisterView {
   event: { id: number, name: string }
   generatedAt: string
   totals: CashRegisterEventTotals
+  settlementSource?: CashRegisterSettlementSource
   filters: ViewFilter[]
   sections: ViewSection[]
 }
@@ -311,6 +329,69 @@ const TOTAL_KEYS: Array<keyof CashRegisterEventTotals> = [
   'fachschaftPayments', 'fachschaftPaymentCount', 'fachschaftGivenOutWorth', 'totalIncome',
 ]
 
+function cashCard(value: unknown): { cash: number, card: number } | undefined {
+  if (!isObject(value)) return undefined
+  const cash = num(value.cash)
+  const card = num(value.card)
+  return cash === undefined || card === undefined ? undefined : { cash, card }
+}
+
+/** All or nothing: a malformed settlement source is dropped, the rest of the view still renders. */
+export function parseSettlementSource(value: unknown): CashRegisterSettlementSource | undefined {
+  if (!isObject(value) || !Array.isArray(value.items) || !Array.isArray(value.stands) || !isObject(value.card)) return undefined
+
+  const items: CashRegisterSettlementSource['items'] = []
+  for (const item of value.items.slice(0, 2000)) {
+    if (!isObject(item)) return undefined
+    const key = str(item.key, 127)
+    const name = str(item.name, 255)
+    const quantity = num(item.quantity)
+    const revenue = num(item.revenue)
+    const unitPrice = num(item.unitPrice)
+    if (!key || name === undefined || quantity === undefined || revenue === undefined || unitPrice === undefined) return undefined
+    items.push({ key, name, quantity, unitPrice, revenue })
+  }
+
+  const stands: CashRegisterSettlementSource['stands'] = []
+  for (const stand of value.stands.slice(0, 200)) {
+    if (!isObject(stand)) return undefined
+    const key = str(stand.key, 127)
+    const name = str(stand.name, 255)
+    const revenue = num(stand.revenue)
+    const cash = num(stand.cash)
+    const card = num(stand.card)
+    if (!key || name === undefined || revenue === undefined || cash === undefined || card === undefined) return undefined
+    stands.push({ key, name, revenue, cash, card })
+  }
+
+  const otherSales = num(value.otherSales)
+  const revenueCash = num(value.revenueCash)
+  const revenueCard = num(value.revenueCard)
+  const deposit = cashCard(value.deposit)
+  const donations = cashCard(value.donations)
+  const payments = cashCard(value.payments)
+  const feesActual = num(value.card.feesActual)
+  const feesEstimated = num(value.card.feesEstimated)
+  const payout = num(value.card.payout)
+  if (
+    otherSales === undefined || revenueCash === undefined || revenueCard === undefined
+    || !deposit || !donations || !payments
+    || feesActual === undefined || feesEstimated === undefined || payout === undefined
+  ) return undefined
+
+  return {
+    items,
+    otherSales,
+    revenueCash,
+    revenueCard,
+    deposit,
+    donations,
+    payments,
+    card: { feesActual, feesEstimated, payout },
+    stands,
+  }
+}
+
 export function parseCashRegisterView(body: unknown): CashRegisterViewParseResult {
   if (!isObject(body)) return { ok: false, error: 'invalid' }
   if (body.ok !== true) return { ok: false, error: 'remote', message: str(body.error, 300) }
@@ -332,6 +413,7 @@ export function parseCashRegisterView(body: unknown): CashRegisterViewParseResul
       event: { id: num(body.event.id) ?? 0, name: str(body.event.name, 300) ?? '' },
       generatedAt: str(body.generatedAt, 40) ?? '',
       totals,
+      ...(body.settlementSource === undefined ? {} : compact({ settlementSource: parseSettlementSource(body.settlementSource) })),
       filters: list(body.filters, parseFilter, 10),
       sections: Array.isArray(body.sections)
         ? body.sections.slice(0, 50).map(parseSection).filter((section): section is ViewSection => section !== undefined)

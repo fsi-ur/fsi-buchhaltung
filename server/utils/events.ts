@@ -127,6 +127,7 @@ export function normalizeEventPayload(value: unknown): SaveEventBody | null {
     ends_at: endsAt,
     location: locationRaw || null,
     expected_guests: expectedGuests,
+    is_joint_event: Boolean(input.is_joint_event),
     member_organizer_ids: memberOrganizerIds,
     subdivision_organizer_ids: subdivisionOrganizerIds,
     cost_centre_splits: costCentreSplits,

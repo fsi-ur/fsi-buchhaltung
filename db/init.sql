@@ -317,7 +317,8 @@ CREATE TABLE IF NOT EXISTS events (
   website_published TINYINT(1) NOT NULL DEFAULT 0,
   website_visible_from DATETIME NULL,
   website_title VARCHAR(255) NULL,
-  website_description TEXT NULL
+  website_description TEXT NULL,
+  is_joint_event TINYINT(1) NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS api_keys (
@@ -587,6 +588,85 @@ CREATE TABLE IF NOT EXISTS cash_count_discrepancy_bookings (
   FOREIGN KEY (confirmed_by) REFERENCES users(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS event_settlements (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  event_id BIGINT UNSIGNED NOT NULL,
+  status ENUM('draft','final') NOT NULL DEFAULT 'draft',
+  issued_by_partner_id BIGINT UNSIGNED NULL,
+  settlement_date DATE NOT NULL,
+  register_imported_at TIMESTAMP NULL,
+  register_snapshot JSON NULL,
+  notes TEXT NULL,
+  finalized_at TIMESTAMP NULL,
+  finalized_by BIGINT UNSIGNED NULL,
+  finalized_own_costs DECIMAL(10,2) NULL,
+  UNIQUE KEY uq_event_settlement_event (event_id),
+  FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
+  FOREIGN KEY (finalized_by) REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS event_settlement_partners (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  settlement_id BIGINT UNSIGNED NOT NULL,
+  is_self TINYINT(1) NOT NULL DEFAULT 0,
+  company_id BIGINT UNSIGNED NULL,
+  label VARCHAR(127) NOT NULL,
+  profit_share_pct DECIMAL(5,2) NOT NULL DEFAULT 0,
+  holds_card DECIMAL(10,2) NOT NULL DEFAULT 0,
+  holds_cash DECIMAL(10,2) NOT NULL DEFAULT 0,
+  retained_stock DECIMAL(10,2) NOT NULL DEFAULT 0,
+  sort_order SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  FOREIGN KEY (settlement_id) REFERENCES event_settlements(id) ON DELETE CASCADE,
+  FOREIGN KEY (company_id) REFERENCES companies(id)
+);
+
+CREATE TABLE IF NOT EXISTS event_settlement_revenue_lines (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  settlement_id BIGINT UNSIGNED NOT NULL,
+  kind ENUM('item','donation','deposit','other') NOT NULL DEFAULT 'item',
+  source ENUM('register','manual') NOT NULL DEFAULT 'manual',
+  source_key VARCHAR(127) NULL,
+  name VARCHAR(255) NOT NULL,
+  quantity DECIMAL(10,2) NULL,
+  unit_price DECIMAL(10,2) NULL,
+  amount DECIMAL(10,2) NOT NULL,
+  imported_amount DECIMAL(10,2) NULL,
+  payment ENUM('cash','card','mixed') NULL,
+  register_conflict TINYINT(1) NOT NULL DEFAULT 0,
+  register_missing TINYINT(1) NOT NULL DEFAULT 0,
+  sort_order SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  FOREIGN KEY (settlement_id) REFERENCES event_settlements(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS event_settlement_cost_lines (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  partner_id BIGINT UNSIGNED NOT NULL,
+  description VARCHAR(255) NOT NULL,
+  amount DECIMAL(10,2) NOT NULL,
+  document_missing TINYINT(1) NOT NULL DEFAULT 0,
+  sort_order SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  FOREIGN KEY (partner_id) REFERENCES event_settlement_partners(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS event_settlement_transfers (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  settlement_id BIGINT UNSIGNED NOT NULL,
+  from_partner_id BIGINT UNSIGNED NOT NULL,
+  to_partner_id BIGINT UNSIGNED NOT NULL,
+  amount DECIMAL(10,2) NOT NULL,
+  method ENUM('bank','cash','any') NOT NULL,
+  cash_booking ENUM('handover','register') NULL,
+  register_number SMALLINT UNSIGNED NULL,
+  settled_on DATE NULL,
+  settled_by BIGINT UNSIGNED NULL,
+  is_suggested TINYINT(1) NOT NULL DEFAULT 0,
+  sort_order SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  FOREIGN KEY (settlement_id) REFERENCES event_settlements(id) ON DELETE CASCADE,
+  FOREIGN KEY (from_partner_id) REFERENCES event_settlement_partners(id) ON DELETE CASCADE,
+  FOREIGN KEY (to_partner_id) REFERENCES event_settlement_partners(id) ON DELETE CASCADE,
+  FOREIGN KEY (settled_by) REFERENCES members(id)
+);
+
 CREATE TABLE IF NOT EXISTS bank_statements (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   account_id BIGINT UNSIGNED NOT NULL,
@@ -600,7 +680,7 @@ CREATE TABLE IF NOT EXISTS bank_statements (
 CREATE TABLE IF NOT EXISTS bank_statement_positions (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   bank_statement_id BIGINT UNSIGNED NOT NULL,
-  position_type ENUM('receipt','invoice','event','transfer','reimbursement') NOT NULL,
+  position_type ENUM('receipt','invoice','event','transfer','reimbursement','settlement') NOT NULL,
   position_date DATE NOT NULL,
   receipt_id BIGINT UNSIGNED NULL,
   invoice_id BIGINT UNSIGNED NULL,
@@ -608,16 +688,19 @@ CREATE TABLE IF NOT EXISTS bank_statement_positions (
   counter_account_id BIGINT UNSIGNED NULL,
   linked_position_id BIGINT UNSIGNED NULL,
   reimbursement_id BIGINT UNSIGNED NULL,
+  settlement_transfer_id BIGINT UNSIGNED NULL,
   amount DECIMAL(10,2) NULL,
   notes TEXT NULL,
   UNIQUE KEY uq_bsp_receipt (receipt_id),
   UNIQUE KEY uq_bsp_invoice (invoice_id),
   UNIQUE KEY uq_bsp_linked_position (linked_position_id),
   UNIQUE KEY uq_bsp_reimbursement (reimbursement_id),
+  UNIQUE KEY uq_bsp_settlement_transfer (settlement_transfer_id),
   FOREIGN KEY (bank_statement_id) REFERENCES bank_statements(id) ON DELETE CASCADE,
   FOREIGN KEY (counter_account_id) REFERENCES finance_accounts(id),
   FOREIGN KEY (linked_position_id) REFERENCES bank_statement_positions(id),
   FOREIGN KEY (reimbursement_id) REFERENCES reimbursements(id),
+  FOREIGN KEY (settlement_transfer_id) REFERENCES event_settlement_transfers(id),
   FOREIGN KEY (receipt_id) REFERENCES receipts(id),
   FOREIGN KEY (invoice_id) REFERENCES invoices(id),
   FOREIGN KEY (event_id) REFERENCES events(id)

@@ -10,7 +10,7 @@
       </p>
     </div>
 
-    <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
+    <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" :class="cards.length > 6 ? '2xl:grid-cols-7' : '2xl:grid-cols-6'">
       <div v-for="card in cards" :key="card.key" class="rounded-xl bg-base-50 px-4 py-4">
         <div class="text-sm text-base-700">{{ card.label }}</div>
 
@@ -79,6 +79,15 @@ function percentageOf(current: number, previous: number) {
   return `${change > 0 ? '+' : ''}${new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }).format(change)}%`
 }
 
+/** Cash counts and event positions on bank statements, like the summary card above. */
+function eventRevenue(summary: FinanceAnalysisSummary) {
+  return Number((summary.cash_count_total_difference + summary.event_bank_revenue_total).toFixed(2))
+}
+
+function settlementNet(summary: FinanceAnalysisSummary) {
+  return Number((summary.settlement_revenue_adjustment_total - summary.settlement_cost_adjustment_total).toFixed(2))
+}
+
 function entriesReviewed(summary: FinanceAnalysisSummary) {
   return summary.receipt_count + summary.cash_count_count + summary.invoice_count
 }
@@ -93,11 +102,11 @@ const cards = computed(() => {
       previous: props.comparison.receipt_total,
     },
     {
-      key: 'cashCountRevenue',
+      key: 'eventRevenue',
       label: t('financeAnalysis.cards.eventRevenue'),
       type: 'currency',
-      current: props.summary.cash_count_total_difference,
-      previous: props.comparison.cash_count_total_difference,
+      current: eventRevenue(props.summary),
+      previous: eventRevenue(props.comparison),
     },
     {
       key: 'invoiceRevenue',
@@ -113,6 +122,15 @@ const cards = computed(() => {
       current: props.summary.cash_discrepancy_total,
       previous: props.comparison.cash_discrepancy_total,
     },
+    ...(props.summary.settlement_count || props.comparison.settlement_count
+      ? [{
+          key: 'settlements',
+          label: t('financeAnalysis.cards.settlements'),
+          type: 'currency' as const,
+          current: settlementNet(props.summary),
+          previous: settlementNet(props.comparison),
+        }]
+      : []),
     {
       key: 'netResult',
       label: t('financeAnalysis.cards.netResult'),

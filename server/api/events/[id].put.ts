@@ -93,7 +93,7 @@ export default defineEventHandler(async (event): Promise<UpdateEventResponse> =>
 
       await query(
         `UPDATE events
-         SET name = ?, starts_at = ?, ends_at = ?, location = ?, expected_guests = ?
+         SET name = ?, starts_at = ?, ends_at = ?, location = ?, expected_guests = ?, is_joint_event = ?
          WHERE id = ?`,
         [
           body.name,
@@ -101,6 +101,7 @@ export default defineEventHandler(async (event): Promise<UpdateEventResponse> =>
           body.ends_at,
           body.location,
           body.expected_guests,
+          body.is_joint_event ? 1 : 0,
           eventId,
         ],
         conn,

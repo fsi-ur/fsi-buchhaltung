@@ -96,6 +96,45 @@ describe('parseCashRegisterView', () => {
   })
 })
 
+describe('settlementSource', () => {
+  const source = {
+    items: [{ key: 'item:1', name: 'Helles', quantity: 997, unitPrice: 3, revenue: 2991 }, { key: 'item:2@250', name: 'Red Bull', quantity: 8, unitPrice: 2.5, revenue: 20 }, { key: 'item:2@320', name: 'Red Bull', quantity: 5, unitPrice: 3.2, revenue: 16 }],
+    otherSales: 0,
+    revenueCash: 2000,
+    revenueCard: 1027,
+    deposit: { cash: 10, card: 2 },
+    donations: { cash: 5, card: 1 },
+    payments: { cash: 0, card: 0 },
+    card: { feesActual: 14.2, feesEstimated: 0.3, payout: 1015.5 },
+    stands: [{ key: 'none', name: '', revenue: 3027, cash: 2000, card: 1027 }],
+  }
+
+  it('is accepted when well-formed', () => {
+    const result = parseCashRegisterView(response({ settlementSource: source }))
+    expect(result.ok && result.linked && result.view.settlementSource).toEqual(source)
+  })
+
+  it('is absent when the kassensystem does not send it', () => {
+    const result = parseCashRegisterView(response())
+    expect(result.ok && result.linked && 'settlementSource' in result.view).toBe(false)
+  })
+
+  it('is dropped when malformed, the rest of the view stays', () => {
+    for (const broken of [
+      { ...source, items: [{ key: 'x', name: 'Bier', quantity: 'viele', unitPrice: 3, revenue: 3 }] },
+      { ...source, items: [{ key: 'x', name: 'Bier', quantity: 2, unitPrice: null, revenue: 6 }] },
+      { ...source, deposit: { cash: 1 } },
+      { ...source, card: null },
+      'nope',
+    ]) {
+      const result = parseCashRegisterView(response({ settlementSource: broken }))
+      expect(result.ok && result.linked).toBe(true)
+      expect(result.ok && result.linked && result.view.settlementSource).toBeUndefined()
+      expect(result.ok && result.linked && result.view.totals).toEqual(totals)
+    }
+  })
+})
+
 describe('pickCashRegisterFilters', () => {
   it('passes only well-formed f.<key> params through', () => {
     expect(pickCashRegisterFilters({

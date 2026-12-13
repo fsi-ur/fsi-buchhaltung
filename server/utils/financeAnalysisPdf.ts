@@ -5,8 +5,10 @@ import type { FinanceAnalysisFilters } from '~/server/utils/financeAnalysis/filt
 import {
   aggregateCashCountBreakdown,
   aggregateCashDiscrepancyBreakdown,
+  aggregateSettlementBreakdown,
   allocateBankEventRevenue,
   allocateCashDiscrepancies,
+  allocateSettlementAdjustments,
 } from '~/shared/financeAnalysisGrouping'
 import type { AssociationProfileRow } from '~/types/association'
 import type { BudgetCostCentreLine } from '~/types/budget'
@@ -101,11 +103,18 @@ const LIQUIDITY_TYPE_LABELS: Record<FinanceLiquidityRow['type'], string> = {
   bankInvoice: 'Bankeingang (Rechnung)',
   bankEvent: 'Kontoauszug (Veranstaltung)',
   bankTransfer: 'Umbuchung',
+  bankSettlement: 'Ausgleichszahlung (Gemeinschaftsveranstaltung)',
+  cashSettlement: 'Barausgleich (Gemeinschaftsveranstaltung)',
   bankDifference: 'Kontodifferenz',
   bankStatementCheckpoint: 'Kontoauszug geprüft',
   cashCountRegister: 'Kassenzählung',
   cashCountRevenue: 'Kasseneinnahmen',
   registerCheck: 'Kassenbestandsprüfung',
+}
+
+/** Net effect of the partner-settlement adjustments on the result. */
+function settlementNet(summary: { settlement_revenue_adjustment_total: number, settlement_cost_adjustment_total: number }) {
+  return roundCurrency(summary.settlement_revenue_adjustment_total - summary.settlement_cost_adjustment_total)
 }
 
 function roundCurrency(value: number) {
@@ -362,6 +371,7 @@ function buildActualOwnAmountsByCostCentreId(analysis: FinanceAnalysisData) {
 
   allocateBankEventRevenue(analysis.bankEventPositions ?? analysis.bankStatementPositions, (costCentreId, income) => add(costCentreId, 0, income))
   allocateCashDiscrepancies(analysis.cashDiscrepancies, add)
+  allocateSettlementAdjustments(analysis.settlementBreakdown, add)
 
   return amounts
 }
@@ -523,6 +533,7 @@ const BANK_POSITION_TYPE_LABELS: Record<FinanceAnalysisBankStatementPosition['po
   event: 'Veranstaltung',
   transfer: 'Umbuchung',
   reimbursement: 'Erstattung',
+  settlement: 'Ausgleichszahlung',
 }
 
 interface BankStatementOverviewAggregate {
@@ -619,7 +630,7 @@ function liquidityRowLabel(row: FinanceLiquidityRow) {
   }
 
   const base = label ? `${typeLabel}: ${label}` : typeLabel
-  if ((row.type === 'cashCountRegister' || row.type === 'cashCountRevenue' || row.type === 'registerCheck') && row.register_number !== null) {
+  if ((row.type === 'cashCountRegister' || row.type === 'cashCountRevenue' || row.type === 'registerCheck' || row.type === 'cashSettlement') && row.register_number !== null) {
     return `${base} (Kasse ${row.register_number})`
   }
   return base
@@ -1113,6 +1124,9 @@ export function buildFinanceAnalysisPdf(options: FinanceAnalysisPdfOptions) {
       rows: [
         currencyRow('Belege gesamt', summary.receipt_total, comparison.receipt_total),
         currencyRow('Kassenerlös', summary.cash_count_total_difference, comparison.cash_count_total_difference),
+        ...(summary.event_bank_revenue_count || comparison.event_bank_revenue_count
+          ? [currencyRow('Veranstaltungseinnahmen auf Bankkonten', summary.event_bank_revenue_total, comparison.event_bank_revenue_total)]
+          : []),
         currencyRow('Rechnungen gesamt', summary.invoice_total, comparison.invoice_total),
         {
           cells: [
@@ -1122,6 +1136,16 @@ export function buildFinanceAnalysisPdf(options: FinanceAnalysisPdfOptions) {
             signedMoneyCell(summary.cash_discrepancy_total - comparison.cash_discrepancy_total),
           ],
         },
+        ...(summary.settlement_count || comparison.settlement_count
+          ? [{
+              cells: [
+                'Gemeinschaftsveranstaltungen (Partneranteile)',
+                signedMoneyCell(settlementNet(summary)),
+                signedMoneyCell(settlementNet(comparison)),
+                signedMoneyCell(settlementNet(summary) - settlementNet(comparison)),
+              ],
+            }]
+          : []),
         {
           cells: [
             'Saldo',
@@ -1153,8 +1177,17 @@ export function buildFinanceAnalysisPdf(options: FinanceAnalysisPdfOptions) {
       rows: [
         { cells: ['Belege gesamt', formatCount(summary.receipt_count), formatMoney(summary.receipt_total)] },
         { cells: ['Kassenerlös', formatCount(summary.cash_count_count), formatMoney(summary.cash_count_total_difference)] },
+        ...(summary.event_bank_revenue_count
+          ? [{ cells: ['Veranstaltungseinnahmen auf Bankkonten', formatCount(summary.event_bank_revenue_count), formatMoney(summary.event_bank_revenue_total)] }]
+          : []),
         { cells: ['Rechnungen gesamt', formatCount(summary.invoice_count), formatMoney(summary.invoice_total)] },
         { cells: ['Sonstiges: Kassendifferenzen', formatCount(summary.cash_discrepancy_count), signedMoneyCell(summary.cash_discrepancy_total)] },
+        ...(summary.settlement_count
+          ? [
+              { cells: ['Gemeinschaftsveranstaltungen: Anteil Partner an den Einnahmen', formatCount(summary.settlement_count), signedMoneyCell(summary.settlement_revenue_adjustment_total)] },
+              { cells: ['Gemeinschaftsveranstaltungen: Kostenbeteiligung Partner', '', signedMoneyCell(-summary.settlement_cost_adjustment_total)] },
+            ]
+          : []),
         { cells: ['Saldo', '', signedMoneyCell(summary.net_result)], bold: true },
         { cells: ['Geprüfte Vorgänge', formatCount(totalEntries), ''] },
       ],
@@ -1507,6 +1540,35 @@ export function buildFinanceAnalysisPdf(options: FinanceAnalysisPdfOptions) {
       }),
       emptyText: 'Keine Kassendifferenzen im gewählten Zeitraum.',
     })
+
+    // The overviews above list what we booked; this is what the partner settlements take back out.
+    const settlementAggregates = aggregateSettlementBreakdown(analysis.settlementBreakdown, options.exportGrouping, options.exportSplitByMonth, {
+      unassigned: 'Nicht zugeordnet',
+      formatGroup: (code, name) => [code, name].filter(Boolean).join(' - '),
+    })
+    if (settlementAggregates.length) {
+      const settlementColumns: TableColumn[] = []
+      if (options.exportGrouping !== 'none') settlementColumns.push({ label: groupColumnLabel, width: 165 })
+      if (options.exportSplitByMonth) settlementColumns.push({ label: 'Monat', width: 70 })
+      settlementColumns.push(
+        { label: 'Einnahmen', width: 80, align: 'right' },
+        { label: 'Ausgaben', width: 80, align: 'right' },
+        { label: 'Saldo', width: 90, align: 'right' },
+      )
+      renderSectionTable(layout, {
+        title: 'Gemeinschaftsveranstaltungen: Anteile der Partner',
+        toc: toc('Übersichten'),
+        metaLine: 'Korrektur der gebuchten Beträge auf unseren Anteil · im Saldo enthalten',
+        columns: settlementColumns,
+        rows: settlementAggregates.map((aggregate) => {
+          const cells: Array<string | TableCell> = []
+          if (options.exportGrouping !== 'none') cells.push(aggregate.groupLabel)
+          if (options.exportSplitByMonth) cells.push(formatMonthKey(aggregate.monthKey))
+          cells.push(formatMoney(aggregate.revenueAdjustment), formatMoney(aggregate.costAdjustment), signedMoneyCell(aggregate.totalAmount))
+          return { cells }
+        }),
+      })
+    }
   }
 
   if (hasCashCountOverview) {

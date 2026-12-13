@@ -1,4 +1,6 @@
 <script setup lang="ts">
+const { appName } = useRuntimeConfig().public
+
 useHead({
   meta: [
     { name: 'viewport', content: 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no'},
@@ -6,7 +8,7 @@ useHead({
     { name: 'mobile-web-app-capable', content: 'yes' },
     { name: 'apple-mobile-web-app-capable', content: 'yes' },
     { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
-    { name: 'apple-mobile-web-app-title', content: 'FSi Portal' }
+    { name: 'apple-mobile-web-app-title', content: appName }
   ],
   link: [
     { rel: 'apple-touch-icon', href: '/logo-192x192.png' }

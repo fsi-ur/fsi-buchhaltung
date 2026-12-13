@@ -4,8 +4,10 @@
  *   `counter_account_id` = the other account) and confirmed on the other side by a transfer position
  *   with `linked_position_id` = the entered one, with its own date and amount.
  * - reimbursement: confirms that a reimbursement paid by bank left this account (`reimbursement_id`)
+ * - settlement: pays a bank transfer of a joint event's partner settlement (`settlement_transfer_id`);
+ *   liquidity only — the result books the settlement's adjustments instead
  */
-export type BankStatementPositionType = 'receipt' | 'invoice' | 'event' | 'transfer' | 'reimbursement'
+export type BankStatementPositionType = 'receipt' | 'invoice' | 'event' | 'transfer' | 'reimbursement' | 'settlement'
 
 export interface BankStatementPositionRow {
   id: number
@@ -21,6 +23,8 @@ export interface BankStatementPositionRow {
   linked_position_id: number | null
   /** reimbursement confirmation: the reimbursement paid from this account */
   reimbursement_id: number | null
+  /** settlement: the partner-settlement transfer this position pays */
+  settlement_transfer_id: number | null
   amount: number | null
   notes: string | null
 }
@@ -101,6 +105,7 @@ export interface CreateBankStatementPositionBody {
   counter_account_id: number | null
   linked_position_id?: number | null
   reimbursement_id?: number | null
+  settlement_transfer_id?: number | null
   amount: number | null
   notes: string | null
   /** Client-side context for confirmations and entered transfers; ignored by the server */
@@ -130,6 +135,17 @@ export interface BankStatementInvoiceOption {
   company_name: string | null
   subject: string | null
   total_amount: number
+}
+
+/** An open bank transfer of a partner settlement that involves us. */
+export interface BankStatementSettlementTransferOption {
+  id: number
+  event_id: number
+  event_name: string
+  from_label: string
+  to_label: string
+  /** From our account's view: negative = we pay */
+  amount: number
 }
 
 export interface BankStatementEventOption {

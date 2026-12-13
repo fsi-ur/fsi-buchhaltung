@@ -46,6 +46,13 @@ function normalizeOptionalString(value: unknown) {
   return normalized || null
 }
 
+/** What to call the association in names and labels: its short name, else its name, else ''. */
+export async function loadAssociationShortName(conn?: mariadb.PoolConnection): Promise<string> {
+  const [profile] = await query<Array<{ name: string | null, short_name: string | null }>>(
+    `SELECT name, short_name FROM association_profiles ORDER BY id ASC LIMIT 1`, [], conn)
+  return String(profile?.short_name || profile?.name || '').trim()
+}
+
 export async function getAssociationMemberLabels(
   memberIds: number[],
   conn: mariadb.PoolConnection,

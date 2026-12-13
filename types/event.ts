@@ -10,6 +10,8 @@ export interface SaveEventBody {
   ends_at: string
   location: string | null
   expected_guests: number | null
+  /** Gemeinschaftsveranstaltung: run with other associations, settled with them (see eventSettlement). */
+  is_joint_event: boolean
   member_organizer_ids: number[]
   subdivision_organizer_ids: number[]
   cost_centre_splits: SaveEventCostCentreSplit[]
@@ -42,7 +44,12 @@ export interface EventCostCentreSplit extends SaveEventCostCentreSplit {
   name: string
 }
 
+export type EventSettlementState = 'draft' | 'final' | null
+
 export interface Event extends EventRow {
+  is_joint_event: boolean
+  /** Status of the partner settlement, null = none yet. */
+  settlement_status: EventSettlementState
   member_organizers: EventMemberOrganizer[]
   subdivision_organizers: EventSubdivisionOrganizer[]
   cost_centre_splits: EventCostCentreSplit[]
@@ -94,7 +101,7 @@ export interface EventSpotlightShift {
   is_signed_up: boolean
 }
 
-export interface EventSpotlight extends Event {
+export interface EventSpotlight extends Omit<Event, 'is_joint_event' | 'settlement_status'> {
   status: EventSpotlightStatus
   daysToStart: number | null
   canOpen: boolean

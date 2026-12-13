@@ -1,4 +1,5 @@
-import type { PageName } from '~/types/page'
+import type { PageName, PageTarget } from '~/types/page'
+import { rememberScroll, restoreScroll, scrollToPageTop } from '~/utils/pageScroll'
 
 const currentPage = ref<PageName>('Home')
 const pageMeta = ref<Record<string, any> | null>(null)
@@ -59,16 +60,28 @@ if (import.meta.client) {
       pendingLoginTarget.value = state
       return
     }
+    // Back/forward to another page goes to where the user was; a tab change on this one to its top.
+    const otherPage = state.page !== currentPage.value
+    const hash = window.location.hash.slice(1)
     currentPage.value = state.page
     pageMeta.value = state.meta
-    nextTick(() => window.scrollTo(0, 0))
+    nextTick(() => otherPage ? restoreScroll(hash) : scrollToPageTop())
   })
 }
 
 export const usePage = () => {
-  const setPage = (page: PageName, meta?: Record<string, any>) => {
+  /** `back` marks a return to a page the user came from: it opens where they had scrolled to. */
+  const setPage = (page: PageName, meta?: Record<string, any>, options: { back?: boolean } = {}) => {
     if (page === 'Login' && currentPage.value !== 'Login') {
       pendingLoginTarget.value = { page: currentPage.value, meta: pageMeta.value }
+    }
+
+    if (import.meta.client) {
+      // A return target may describe this page in more detail (its open tab) than the hash does.
+      const returnTarget = meta?.returnTarget as PageTarget | undefined
+      const hashes = [window.location.hash.slice(1) || currentPage.value]
+      if (returnTarget?.page === currentPage.value) hashes.push(buildHash(returnTarget.page, returnTarget.meta ?? null))
+      rememberScroll(hashes)
     }
 
     currentPage.value = page
@@ -78,7 +91,8 @@ export const usePage = () => {
       window.location.hash = buildHash(page, meta || null)
     }
     if (import.meta.client && !meta?.section) {
-      nextTick(() => window.scrollTo(0, 0))
+      const hash = buildHash(page, meta || null)
+      nextTick(() => options.back ? restoreScroll(hash) : scrollToPageTop())
     }
   }
 

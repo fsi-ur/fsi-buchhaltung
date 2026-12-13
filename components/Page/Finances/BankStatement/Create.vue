@@ -118,6 +118,7 @@ function mapPosition(p: Partial<CreateBankStatementPositionBody>): CreateBankSta
     counter_account_id: p.counter_account_id ?? null,
     linked_position_id: p.linked_position_id ?? null,
     reimbursement_id: p.reimbursement_id ?? null,
+    settlement_transfer_id: p.settlement_transfer_id ?? null,
     amount: Number(p.amount || 0),
     notes: p.notes ?? null,
     link: p.link ?? null,

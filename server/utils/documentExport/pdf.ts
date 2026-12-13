@@ -1,7 +1,8 @@
-import { degrees, PDFDocument, PDFHexString, PDFName, type PDFRef } from 'pdf-lib'
+import { degrees, PDFDocument, PDFHexString, PDFName, rgb, StandardFonts, type PDFFont, type PDFRef } from 'pdf-lib'
 import { PDF_COLORS } from '~/config/pdfColors'
 import { wrapTextByWidth, type PdfColor } from '~/server/utils/pdf'
 import { createPdfDocumentLayout, PDF_LAYOUT, type PdfDocumentLayout } from '~/server/utils/pdfLayout'
+import { DEFAULT_APP_NAME } from '~/shared/appName'
 import { compactParts, countLabel, exportFooterLabel, formatExportDate, missingDocumentText, totalAmount } from './engine'
 import { sourceAmountColumn, sourceColumns, type DocumentExportContext, type DocumentExportItem, type DocumentExportSource } from './types'
 
@@ -14,20 +15,20 @@ const IMAGE_MARGIN = 28
 // Table renderer in the style of the finance analysis PDF
 // ---------------------------------------------------------------------------
 
-interface TableColumn {
+export interface TableColumn {
   label: string
   weight: number
   align?: 'right'
 }
 
-interface TableCell {
+export interface TableCell {
   text: string
   subLine?: string
   bold?: boolean
   color?: PdfColor
 }
 
-interface TableRow {
+export interface TableRow {
   cells: Array<string | TableCell>
   bold?: boolean
   /** Accent band (totals) or a warning wash (record without document). */
@@ -36,14 +37,14 @@ interface TableRow {
   onPlaced?: (placement: { pageIndex: number, x: number, y: number, width: number, height: number }) => void
 }
 
-function renderSectionTitle(layout: PdfDocumentLayout, title: string) {
+export function renderSectionTitle(layout: PdfDocumentLayout, title: string) {
   const { contentLeft } = PDF_LAYOUT
   layout.page.texts.push({ x: contentLeft, y: layout.y - 12, size: 12.5, text: title, font: 'F2', color: PDF_COLORS.accent })
   layout.page.rects.push({ x: contentLeft, y: layout.y - 19, width: 34, height: 2, fill: true, color: PDF_COLORS.accent })
   layout.y -= 30
 }
 
-function renderTable(layout: PdfDocumentLayout, columns: TableColumn[], rows: TableRow[]) {
+export function renderTable(layout: PdfDocumentLayout, columns: TableColumn[], rows: TableRow[]) {
   const { contentLeft, contentRight } = PDF_LAYOUT
   const tableWidth = contentRight - contentLeft
   const totalWeight = columns.reduce((sum, column) => sum + column.weight, 0)
@@ -145,7 +146,7 @@ function renderTable(layout: PdfDocumentLayout, columns: TableColumn[], rows: Ta
 }
 
 /** Small gray explanation lines under a table. */
-function renderNotes(layout: PdfDocumentLayout, notes: string[]) {
+export function renderNotes(layout: PdfDocumentLayout, notes: string[]) {
   const { contentLeft, contentRight } = PDF_LAYOUT
   if (!notes.length) return
   layout.y -= 6
@@ -159,7 +160,7 @@ function renderNotes(layout: PdfDocumentLayout, notes: string[]) {
 }
 
 /** Label/value block as in the finance analysis header. */
-function renderMetaRows(layout: PdfDocumentLayout, rows: Array<[string, string]>, labelWidth = 110) {
+export function renderMetaRows(layout: PdfDocumentLayout, rows: Array<[string, string]>, labelWidth = 110) {
   const { contentLeft, contentRight } = PDF_LAYOUT
   for (const [label, value] of rows) {
     const lines = wrapTextByWidth(value, contentRight - (contentLeft + labelWidth), 10)
@@ -275,7 +276,7 @@ export function buildDocumentExportPlaceholder(params: {
   const { contentLeft, contentRight } = PDF_LAYOUT
 
   layout.y = PDF_LAYOUT.continuationTop
-  layout.page.texts.push({ x: contentLeft, y: layout.y - 16, size: 16, text: item.label, font: 'F2', color: PDF_COLORS.accent })
+  layout.page.texts.push({ x: contentLeft, y: layout.y - 16, size: 16, text: item.number ? `${item.number} ${item.label}` : item.label, font: 'F2', color: PDF_COLORS.accent })
   layout.page.rects.push({ x: contentLeft, y: layout.y - 28, width: contentRight - contentLeft, height: 2, fill: true, color: PDF_COLORS.accent })
   layout.y -= 46
 
@@ -448,6 +449,21 @@ async function appendNormalizedPages(target: PDFDocument, source: PDFDocument) {
   }
 }
 
+/** Prints the record's number into the top right corner of its pages, on white so it stays readable. */
+function stampNumber(target: PDFDocument, firstPageIndex: number, number: string, font: PDFFont) {
+  const text = `Beleg ${number}`
+  const size = 9
+  const width = font.widthOfTextAtSize(text, size) + 10
+  const height = 15
+  for (const page of target.getPages().slice(firstPageIndex)) {
+    const box = page.getCropBox()
+    const x = box.x + box.width - width - 8
+    const y = box.y + box.height - height - 8
+    page.drawRectangle({ x, y, width, height, color: rgb(1, 1, 1), borderColor: rgb(0.6, 0.6, 0.6), borderWidth: 0.6 })
+    page.drawText(text, { x: x + 5, y: y + 4.5, size, font, color: rgb(0.15, 0.15, 0.15) })
+  }
+}
+
 type Section =
   | { kind: 'document', document: PDFDocument, pageCount: number }
   | { kind: 'placeholder', notice: string, pageCount: number }
@@ -573,7 +589,7 @@ export async function buildMergedDocumentExportPdf(params: {
   const totalPages = coverPages + bodyPages
   const merged = await PDFDocument.create()
   merged.setTitle(source.title)
-  merged.setCreator('FSi Buchhaltung')
+  merged.setCreator(DEFAULT_APP_NAME)
 
   const appendDocument = async (document: PDFDocument) => {
     const pages = await merged.copyPages(document, document.getPageIndices())
@@ -582,11 +598,14 @@ export async function buildMergedDocumentExportPdf(params: {
 
   if (cover) await appendDocument(cover.document)
 
+  const stampFont = items.some(item => item.number) ? await merged.embedFont(StandardFonts.HelveticaBold) : null
   const itemStartIndex: number[] = []
   for (const [index, section] of sections.entries()) {
     itemStartIndex.push(merged.getPageCount())
     if (section.kind === 'document') {
       await appendNormalizedPages(merged, section.document)
+      const number = items[index]!.number
+      if (number && stampFont) stampNumber(merged, itemStartIndex[index]!, number, stampFont)
     } else {
       const firstPage = merged.getPageCount() + 1
       await appendDocument(await PDFDocument.load(buildDocumentExportPlaceholder({
@@ -607,7 +626,7 @@ export async function buildMergedDocumentExportPdf(params: {
 
   addOutline(merged, [
     ...(cover ? [{ title: 'Übersicht', pageIndex: 0 }] : []),
-    ...items.map((item, index) => ({ title: `${index + 1}. ${item.label}`, pageIndex: itemStartIndex[index]! })),
+    ...items.map((item, index) => ({ title: `${item.number ?? `${index + 1}.`} ${item.label}`, pageIndex: itemStartIndex[index]! })),
   ])
 
   return Buffer.from(await merged.save())

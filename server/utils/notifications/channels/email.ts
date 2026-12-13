@@ -1,3 +1,5 @@
+import { loadAssociationShortName } from '~/server/utils/association'
+import { DEFAULT_APP_NAME } from '~/shared/appName'
 import { isSingleEmailAddress } from '~/shared/email'
 import nodemailer from 'nodemailer'
 import type { Transporter } from 'nodemailer'
@@ -39,7 +41,7 @@ export const emailChannel: NotificationChannel = {
     if (!recipient.email) throw new Error('Recipient has no e-mail address')
     if (!isSingleEmailAddress(recipient.email)) throw new Error('Recipient e-mail address is invalid')
 
-    const fromName = settings.email_from_name || 'FSi'
+    const fromName = settings.email_from_name || await loadAssociationShortName() || DEFAULT_APP_NAME
     let body = rendered.body
     let unsubscribeUrl: string | null = null
 

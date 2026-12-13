@@ -22,7 +22,7 @@ export function liquidityRowLabel(row: FinanceLiquidityRow, t: LiquidityTranslat
 
   const base = label ? `${typeLabel}: ${label}` : typeLabel
   if (
-    (row.type === 'cashCountRegister' || row.type === 'cashCountRevenue' || row.type === 'registerCheck')
+    (row.type === 'cashCountRegister' || row.type === 'cashCountRevenue' || row.type === 'registerCheck' || row.type === 'cashSettlement')
     && row.register_number !== null
   ) {
     return `${base} ${t('financeAnalysis.liquidity.registerSuffix', { number: row.register_number })}`

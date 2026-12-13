@@ -1,3 +1,4 @@
+import { DEFAULT_APP_NAME } from '~/shared/appName'
 import type { LocalDateTime } from '~/shared/time'
 export type SpreadsheetCellType = 'String' | 'Number'
 export type WorksheetOrientation = 'portrait' | 'landscape'
@@ -319,7 +320,7 @@ function createAppPropertiesXml(sheetNames: string[], company: string) {
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
-  <Application>FSi Accounting</Application>
+  <Application>${xmlEscape(DEFAULT_APP_NAME)}</Application>
   <Company>${xmlEscape(company)}</Company>
   <HeadingPairs>
     <vt:vector size="2" baseType="variant">
@@ -615,7 +616,7 @@ export function createSpreadsheetRow(cells: SpreadsheetCell[], height?: number):
   }
 }
 
-export function createSpreadsheetWorkbook({ sheets, modifiedAt, stylesXml, author = 'FSi Accounting', company = 'FSi Accounting' }: SpreadsheetWorkbookDefinition) {
+export function createSpreadsheetWorkbook({ sheets, modifiedAt, stylesXml, author = DEFAULT_APP_NAME, company = '' }: SpreadsheetWorkbookDefinition) {
   const imageExtensions: SpreadsheetImageExtension[] = []
   let globalImageIndex = 0
   const preparedSheets: PreparedWorksheetDefinition[] = sheets.map(sheet => ({

@@ -50,6 +50,7 @@
 
     <div v-if="!readOnly" class="flex flex-wrap items-center gap-2">
       <button
+        v-if="allowDocuments"
         type="button"
         class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-base-200 px-2.5 py-1.5 text-xs font-medium text-base-700 transition-colors hover:bg-base-50 disabled:cursor-not-allowed disabled:opacity-50"
         :disabled="disabled || full"
@@ -150,7 +151,10 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   readOnly?: boolean
   max?: number
+  /** false: only one-off uploads, no documents from the association's library. */
+  allowDocuments?: boolean
 }>(), {
+  allowDocuments: true,
   entityId: null,
   knownFiles: () => [],
   label: '',

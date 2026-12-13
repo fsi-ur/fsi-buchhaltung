@@ -16,12 +16,30 @@
       </button>
     </div>
 
+    <div
+      v-if="missingSettlements.length"
+      class="space-y-1.5 rounded-xl bg-warning-50 px-4 py-3 text-sm text-warning-900"
+    >
+      <p class="flex items-center gap-x-3 font-medium">
+        <Icon name="material-symbols:handshake-outline-rounded" class="h-5 w-5 shrink-0" aria-hidden="true" />
+        {{ t('financeAnalysis.missingSettlements', { count: missingSettlements.length }) }}
+      </p>
+      <ul class="flex flex-wrap gap-x-4 gap-y-1 pl-8">
+        <li v-for="item in missingSettlements" :key="item.event_id">
+          <button type="button" class="cursor-pointer underline underline-offset-2" @click="openSettlement(item.event_id)">
+            {{ item.event_name }}
+          </button>
+          <span class="text-warning-700"> · {{ item.status === 'draft' ? t('eventSettlement.badge.draft') : t('eventSettlement.badge.missing') }}</span>
+        </li>
+      </ul>
+    </div>
+
     <section class="space-y-3">
       <h3 class="text-sm font-semibold uppercase tracking-wide text-base-500">
         {{ t('financeAnalysis.resultSectionTitle') }}
       </h3>
 
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-2" :class="summary.settlement_count ? 'xl:grid-cols-6' : 'xl:grid-cols-5'">
         <PageFinancesAnalysisStatCard
           tone="accent"
           :label="t('financeAnalysis.cards.receiptTotal')"
@@ -53,6 +71,17 @@
           :caption="t('financeAnalysis.cards.cashDiscrepanciesCaption', {
             count: summary.cash_discrepancy_count,
             unconfirmed: formatSignedCurrency(summary.cash_discrepancy_unconfirmed_total),
+          })"
+        />
+
+        <PageFinancesAnalysisStatCard
+          v-if="summary.settlement_count"
+          :label="t('financeAnalysis.cards.settlements')"
+          :value="formatSignedCurrency(summary.settlement_revenue_adjustment_total - summary.settlement_cost_adjustment_total)"
+          :caption="t('financeAnalysis.cards.settlementsCaption', {
+            count: summary.settlement_count,
+            revenue: formatSignedCurrency(summary.settlement_revenue_adjustment_total),
+            costs: formatSignedCurrency(-summary.settlement_cost_adjustment_total),
           })"
         />
 
@@ -138,12 +167,14 @@ import { computed } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { useLocaleFormatters } from '~/composables/useLocaleFormatters'
 import { financeStatusDotClass } from '~/utils/financeAnalysisStatus'
-import type { FinanceAnalysisReconciliation, FinanceAnalysisSummary } from '~/types/financeAnalysis'
+import type { FinanceAnalysisMissingSettlement, FinanceAnalysisReconciliation, FinanceAnalysisSummary } from '~/types/financeAnalysis'
 import { ReceiptStatus } from '~/types/receipt'
 
 const props = defineProps<{
   summary: FinanceAnalysisSummary
   reconciliation: FinanceAnalysisReconciliation
+  /** Joint events that ended without a final settlement (their partners' money is still in the result). */
+  missingSettlements: FinanceAnalysisMissingSettlement[]
   receiptStatusLabels: Record<ReceiptStatus, string>
 }>()
 
@@ -153,6 +184,12 @@ defineEmits<{
 
 const { t } = useI18n()
 const { formatCurrency } = useLocaleFormatters()
+const { setPage, currentPage, pageMeta } = usePage()
+
+function openSettlement(eventId: number) {
+  // Back to wherever this analysis is shown (finances tab or a subdivision page).
+  setPage('EventCreate', { eventId, tab: 'settlement', returnTarget: buildReturnTarget(currentPage.value, pageMeta.value) })
+}
 
 function formatSignedCurrency(value: number) {
   const rounded = Number(value.toFixed(2))

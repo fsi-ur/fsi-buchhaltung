@@ -22,6 +22,11 @@ export interface DocumentExportItem {
   id: number
   /** Cell text per column key. */
   values: Record<string, string>
+  /**
+   * Number the record has elsewhere (e.g. "2.1" in a settlement's costs): printed on its pages and
+   * used for the bookmark instead of the running number.
+   */
+  number?: string
   /** Short identification, used for PDF bookmarks and as the heading of a placeholder page. */
   label: string
   /** Parts of the file name inside the ZIP, after the running number, e.g. date, number, payee. */

@@ -32,6 +32,8 @@ import {
   loadFinanceAnalysisCashDiscrepancies,
 } from '~/server/utils/financeAnalysis/cashDiscrepancies'
 import { loadFinanceAnalysisBankDiscrepancies } from '~/server/utils/financeAnalysis/bankDiscrepancies'
+import { loadFinanceAnalysisMissingSettlements, loadFinanceAnalysisSettlementAdjustments } from '~/server/utils/financeAnalysis/settlements'
+import { appTodayLocalDate } from '~/server/utils/time'
 import type { FinanceAnalysisData } from '~/types/financeAnalysis'
 import { ReceiptStatus } from '~/types/receipt'
 
@@ -92,6 +94,8 @@ export async function loadFinanceAnalysis(filters: FinanceAnalysisFilters): Prom
     closingPosition,
     ledgerResult,
     accounts,
+    { adjustments: settlementAdjustments, breakdown: settlementBreakdown },
+    missingSettlements,
   ] = await Promise.all([
     loadFinanceAnalysisReceipts(context),
     loadFinanceAnalysisReceiptBreakdown(context),
@@ -104,6 +108,8 @@ export async function loadFinanceAnalysis(filters: FinanceAnalysisFilters): Prom
     computeTotalMoney(endDate, false),
     buildCashLedger(endDate),
     loadFinanceAccounts(),
+    loadFinanceAnalysisSettlementAdjustments(context),
+    appTodayLocalDate().then(today => loadFinanceAnalysisMissingSettlements(context, today)),
   ])
 
   // Only existing accounts count as a filter; the result never depends on it (event revenue below
@@ -154,10 +160,14 @@ export async function loadFinanceAnalysis(filters: FinanceAnalysisFilters): Prom
   const cashCountTotalDifference = cashCounts.reduce((total, cashCount) => total + cashCount.total_difference, 0)
   const invoiceTotal = invoices.reduce((total, invoice) => total + invoice.total_amount, 0)
   const eventRevenueTotal = cashCountTotalDifference + eventBankSummary.eventRevenueTotal
+  // Joint events: our share of the shared revenue and costs replaces what we booked ourselves.
+  const settlementRevenueAdjustment = roundFinanceCurrency(settlementAdjustments.reduce((total, item) => total + item.revenue_adjustment, 0))
+  const settlementCostAdjustment = roundFinanceCurrency(settlementAdjustments.reduce((total, item) => total + item.cost_adjustment, 0))
   const netResult = roundFinanceCurrency(
     eventRevenueTotal + invoiceTotal - receiptSummary.receipt_total
     // Kassendifferenzen are real money gained or lost — part of the result, not a footnote.
-    + cashDiscrepancyTotal,
+    + cashDiscrepancyTotal
+    + settlementRevenueAdjustment - settlementCostAdjustment,
   )
 
   return {
@@ -171,6 +181,7 @@ export async function loadFinanceAnalysis(filters: FinanceAnalysisFilters): Prom
         invoiceTotal,
         eventRevenueTotal,
         discrepancyTotal: cashDiscrepancyTotal,
+        settlementTotal: settlementRevenueAdjustment - settlementCostAdjustment,
       },
       closingPosition.totalMoney - openingPosition.totalMoney,
       costCentreIds.length > 0,
@@ -216,6 +227,9 @@ export async function loadFinanceAnalysis(filters: FinanceAnalysisFilters): Prom
         unconfirmedDiscrepancies.reduce((total, item) => total + item.amount, 0),
       ),
       cash_discrepancy_unconfirmed_count: unconfirmedDiscrepancies.length,
+      settlement_count: settlementAdjustments.length,
+      settlement_revenue_adjustment_total: settlementRevenueAdjustment,
+      settlement_cost_adjustment_total: settlementCostAdjustment,
     },
     receipts,
     receiptBreakdown,
@@ -226,6 +240,9 @@ export async function loadFinanceAnalysis(filters: FinanceAnalysisFilters): Prom
     cashDiscrepancyBreakdown: buildCashDiscrepancyBreakdown(cashDiscrepancies),
     bankStatementPositions,
     bankEventPositions: allBankStatementPositions.filter(position => position.position_type === 'event'),
+    settlementAdjustments,
+    settlementBreakdown,
+    missingSettlements,
     invoices,
     liquidityRows,
   }

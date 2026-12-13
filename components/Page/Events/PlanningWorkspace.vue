@@ -31,6 +31,14 @@
                         <Icon name="material-symbols:groups-rounded" class="text-base" />
                         {{ form.expected_guests != null ? t('event.planning.guestCount', { count: Number(form.expected_guests) }) : t('event.planning.guestsMissing') }}
                       </span>
+                      <button
+                        v-if="settlementBadge"
+                        type="button"
+                        class="cursor-pointer"
+                        @click="activeTab = 'settlement'"
+                      >
+                        <CommonStatusBadge :tone="settlementBadge.tone" :label="settlementBadge.label" />
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -60,7 +68,7 @@
             <nav
               v-if="eventId && planningTabs.length > 1"
               class="grid grid-cols-2 gap-2 border-b border-base-200 bg-base-200 px-3 py-3 sm:grid-cols-3"
-              :class="planningTabs.length > 7 ? 'lg:grid-cols-8' : planningTabs.length > 6 ? 'lg:grid-cols-7' : 'lg:grid-cols-6'"
+              :class="planningTabs.length > 8 ? 'lg:grid-cols-9' : planningTabs.length > 7 ? 'lg:grid-cols-8' : planningTabs.length > 6 ? 'lg:grid-cols-7' : 'lg:grid-cols-6'"
             >
               <button
                 v-for="tab in planningTabs"
@@ -385,6 +393,13 @@
               :ends-at="savedFormSnapshot?.ends_at || form.ends_at"
             />
 
+            <EventSettlementPanel
+              v-else-if="activeTab === 'settlement' && settlementTabAvailable"
+              :event-id="eventId"
+              :return-meta="unsavedDetailsMeta"
+              @status="settlementSummary = $event"
+            />
+
             <EventDetailsPanel
               v-else-if="activeTab === 'details' && canViewAll"
               v-model="form"
@@ -448,6 +463,8 @@ import EventShiftsPanel from './planning/EventShiftsPanel.vue'
 import EventTasksPanel from './planning/EventTasksPanel.vue'
 import EventTimelinePanel from './planning/EventTimelinePanel.vue'
 import EventWebsitePanel from './planning/EventWebsitePanel.vue'
+import EventSettlementPanel from './planning/EventSettlementPanel.vue'
+import type { EventSettlementSummary } from './planning/settlement/types'
 import type {
   EventPlanningTabKey,
   EventPlanningTask,
@@ -478,6 +495,30 @@ const canSaveChecklistTemplates = computed(() => canEdit.value)
 const canUseShiftPlanning = computed(() => canEdit.value || hasPermission('events.shifts.signup') || effectiveIsOrganizer.value)
 
 const websiteTabAvailable = computed(() => hasPermission(['events.view', 'events.publish']))
+
+const savedSettlementStatus = ref<'draft' | 'final' | null>(null)
+/** Refined by the settlement tab once it has loaded (knows about open transfers). */
+const settlementSummary = ref<EventSettlementSummary | null>(null)
+// Shown for joint events (saved flag) and for events that already have a settlement.
+const settlementTabAvailable = computed(() =>
+  canViewAll.value && hasPermission('settlements.view')
+  && (Boolean(savedFormSnapshot.value?.is_joint_event) || savedSettlementStatus.value !== null || settlementSummary.value?.status != null),
+)
+const eventHasEnded = computed(() => {
+  const end = String(savedFormSnapshot.value?.ends_at || '').slice(0, 10)
+  return isLocalDate(end) && end < appToday()
+})
+const settlementBadge = computed<{ tone: 'success' | 'warning' | 'danger' | 'base', label: string } | null>(() => {
+  if (!settlementTabAvailable.value) return null
+  const status = settlementSummary.value ? settlementSummary.value.status : savedSettlementStatus.value
+  if (status === 'final') {
+    return settlementSummary.value?.openTransfers
+      ? { tone: 'warning', label: t('eventSettlement.badge.transfersOpen') }
+      : { tone: 'success', label: t('eventSettlement.badge.final') }
+  }
+  if (status === 'draft') return { tone: 'base', label: t('eventSettlement.badge.draft') }
+  return eventHasEnded.value ? { tone: 'danger', label: t('eventSettlement.badge.missing') } : null
+})
 
 const runtimeConfig = useRuntimeConfig()
 const cashRegisterAvailable = computed(() =>
@@ -517,6 +558,7 @@ const form = ref<SaveEventBody>({
   ends_at: '',
   location: '',
   expected_guests: null,
+  is_joint_event: false,
   member_organizer_ids: [],
   subdivision_organizer_ids: [],
   cost_centre_splits: [],
@@ -526,6 +568,20 @@ const isSaving = ref(false)
 
 function takeSnapshot() {
   savedFormSnapshot.value = JSON.parse(JSON.stringify(form.value))
+}
+
+/** Unsaved event details travel along when a tab opens another page, and come back with the return. */
+const FORM_DRAFT_META_KEY = 'eventFormDraft'
+const unsavedDetailsMeta = computed(() => {
+  if (!savedFormSnapshot.value || JSON.stringify(form.value) === JSON.stringify(savedFormSnapshot.value)) return null
+  return { [FORM_DRAFT_META_KEY]: { eventId: eventId.value, form: JSON.parse(JSON.stringify(form.value)) } }
+})
+
+function restoreUnsavedDetails(id: number) {
+  const stored = pageMeta.value?.[FORM_DRAFT_META_KEY] as { eventId: number, form: SaveEventBody } | undefined
+  if (!stored) return
+  delete pageMeta.value![FORM_DRAFT_META_KEY]
+  if (stored.eventId === id && canEditDetails.value) form.value = stored.form
 }
 
 // ---- Planning data (via composables) ----
@@ -643,6 +699,8 @@ async function loadEvent(id: number | null) {
   }
 
   isOrganizer.value = res.isOrganizer
+  savedSettlementStatus.value = res.event.settlement_status
+  settlementSummary.value = null
   canEditDetails.value = resolveFlag(res.canEditDetails, 'events.edit')
   canViewAll.value = resolveFlag(res.canViewAll, 'events.view')
   if (!canViewAll.value) activeTab.value = 'shifts'
@@ -653,6 +711,7 @@ async function loadEvent(id: number | null) {
     ends_at: res.event.ends_at,
     location: res.event.location,
     expected_guests: res.event.expected_guests,
+    is_joint_event: res.event.is_joint_event,
     member_organizer_ids: res.event.member_organizers.map(o => o.id),
     subdivision_organizer_ids: res.event.subdivision_organizers.map(o => o.id),
     cost_centre_splits: res.event.cost_centre_splits.map(split => ({
@@ -663,6 +722,7 @@ async function loadEvent(id: number | null) {
   }
 
   takeSnapshot()
+  restoreUnsavedDetails(id)
 
   const loads: Promise<void>[] = []
   if (canViewAll.value) {
@@ -739,6 +799,10 @@ const planningTabs = computed(() => {
 
   if (websiteTabAvailable.value) {
     all.push({ key: 'website', label: t('event.planning.tabs.website'), icon: 'material-symbols:public' })
+  }
+
+  if (settlementTabAvailable.value) {
+    all.push({ key: 'settlement', label: t('event.planning.tabs.settlement'), icon: 'material-symbols:handshake-outline-rounded' })
   }
 
   all.push({ key: 'details', label: t('event.planning.tabs.details'), icon: 'material-symbols:tune-rounded' })
@@ -864,6 +928,14 @@ const planningStatusItems = computed(() => {
       variant: (totalShifts === 0 ? 'neutral' : unstaffedShifts === 0 ? 'ok' : 'warning') as StatusVariant,
       tab: 'shifts' as EventPlanningTabKey,
     },
+    ...(settlementBadge.value
+      ? [{
+          label: t('event.planning.tabs.settlement'),
+          status: settlementBadge.value.label,
+          variant: (settlementBadge.value.tone === 'success' ? 'ok' : 'warning') as StatusVariant,
+          tab: 'settlement' as EventPlanningTabKey,
+        }]
+      : []),
   ]
 })
 

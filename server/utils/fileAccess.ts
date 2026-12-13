@@ -83,6 +83,9 @@ export const FILE_ACCESS: Record<string, FileAccessResolver> = {
   reimbursement: permission('reimbursements.view'),
   bank_statement: permission('bank_statements.view'),
   cash_count: permission('cash_counts.view'),
+  // Partner receipts of a joint-event settlement, and a partner's original settlement document.
+  event_settlement_cost: permission('settlements.view'),
+  event_settlement: permission('settlements.view'),
   association_document: mayReadAssociationDocument,
   // The logo is printed on every generated PDF and shown in the app shell — any signed-in user may load it.
   association_profile_logo: () => true,

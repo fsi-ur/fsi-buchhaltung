@@ -132,16 +132,7 @@
         <div class="text-sm text-right space-y-1 pt-2 min-w-55 w-72">
           <div class="flex items-center justify-between gap-3">
             <span class="text-base-600">{{ t('reimbursement.advance') }}</span>
-            <input
-              type="text"
-              class="input text-right w-42"
-              :value="displayAdvance"
-              inputmode="decimal"
-              :disabled="disabled"
-              @focus="onAdvanceFocus"
-              @blur="onAdvanceBlur"
-              @input="onAdvanceInput"
-            >
+            <CommonCurrencyInput v-model="form.advance" class="w-42" :disabled="disabled" />
           </div>
           <div class="flex justify-between text-base-500">
             <span>{{ t('reimbursement.receiptsTotal') }}</span>
@@ -260,7 +251,6 @@
 <script setup lang="ts">
 import type { SearchSelectOption } from '~/components/Common/SearchSelect.vue'
 import { useI18n } from '~/composables/useI18n'
-import { focusAndSelectInput, sanitizeCurrencyInput } from '~/composables/useCurrencyInput'
 import { useLocaleFormatters } from '~/composables/useLocaleFormatters'
 import type { Receipt, ReceiptRow } from '~/types/receipt'
 import type { CreateReimbursementBody, ReimbursementBankConfirmation } from '~/types/reimbursement'
@@ -372,7 +362,6 @@ const paidByQuery = ref('')
 const checkedByQuery = ref('')
 const disbursedByQuery = ref('')
 const receiptQueries = ref<Record<number, string>>({})
-const advanceFocused = ref(false)
 
 const memberOptions = computed<SearchSelectOption<FinanceMemberOption>[]>(() => members.value.map(member => ({
   key: member.id,
@@ -541,30 +530,6 @@ function removePosition(index: number) {
   form.value.positions.splice(index, 1)
   delete receiptQueries.value[index]
 }
-
-function onAdvanceFocus(event: FocusEvent) {
-  advanceFocused.value = true
-  focusAndSelectInput(event)
-}
-
-function onAdvanceInput(event: Event) {
-  const value = sanitizeCurrencyInput((event.target as HTMLInputElement).value)
-  const parsed = parseFloat(value)
-  form.value.advance = Number.isNaN(parsed) ? 0 : parsed
-  ;(event.target as HTMLInputElement).value = value
-}
-
-function onAdvanceBlur() {
-  advanceFocused.value = false
-  const value = form.value.advance
-  form.value.advance = Number((value || 0).toFixed(2))
-}
-
-const displayAdvance = computed(() => {
-  const value = form.value.advance ?? 0
-  if (advanceFocused.value) return String(value)
-  return formatCurrency(value)
-})
 
 function buildDraftMeta() {
   return JSON.parse(JSON.stringify(form.value))

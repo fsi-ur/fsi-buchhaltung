@@ -104,16 +104,7 @@
           </template>
         </MenuDropdown>
 
-        <input
-          type="text"
-          class="input text-right"
-          :value="displayAmount(i)"
-          inputmode="decimal"
-          :disabled="disabled"
-          @focus="onFocus($event, i)"
-          @blur="onBlur(i)"
-          @input="onInput($event, i)"
-        >
+        <CommonCurrencyInput v-model="p.amount" allow-negative :disabled="disabled" />
 
         <button
           v-if="!disabled && form.positions.length > 1"
@@ -217,7 +208,6 @@
 <script setup lang="ts">
 import type { SearchSelectOption } from '~/components/Common/SearchSelect.vue'
 import { useI18n } from '~/composables/useI18n'
-import { focusAndSelectInput, sanitizeCurrencyInput } from '~/composables/useCurrencyInput'
 import { useLocaleFormatters } from '~/composables/useLocaleFormatters'
 import type { CompanyRow, Company } from '~/types/company'
 import { ReceiptStatus, type CreateReceiptBody } from '~/types/receipt'
@@ -282,7 +272,6 @@ const spheres = ref<SphereRow[]>([])
 const openSphereIndex = ref<number | null>(null)
 const costCentres = ref<CostCentreRow[]>([])
 const costCentreQueries = ref<Record<number, string>>({})
-const focusedIndex = ref<number | null>(null)
 const openTaxIndex = ref<number | null>(null)
 const showCompanyDrawer = ref(false)
 
@@ -459,35 +448,6 @@ function sphereLabel(index: number) {
 function taxLabel(index: number) {
   const tax = form.value.positions[index]?.tax
   return `${tax}%`
-}
-
-function displayAmount(i: number) {
-  const value = form.value.positions[i]?.amount ?? null
-  if (focusedIndex.value === i) return value !== null ? String(value) : ''
-  if (value === null) return ''
-  return formatCurrency(value)
-}
-
-function onFocus(e: FocusEvent, i: number) {
-  focusedIndex.value = i
-  focusAndSelectInput(e)
-}
-
-function onInput(e: Event, i: number) {
-  const value = sanitizeCurrencyInput((e.target as HTMLInputElement).value, { allowNegative: true })
-  const parsed = parseFloat(value)
-  if (!form.value.positions[i]) return
-  form.value.positions[i].amount = Number.isNaN(parsed) ? 0 : parsed
-  ;(e.target as HTMLInputElement).value = value
-}
-
-function onBlur(i: number) {
-  focusedIndex.value = null
-  if (!form.value.positions[i]) return
-  const value = form.value.positions[i].amount
-  if (value !== null && value !== undefined) {
-    form.value.positions[i].amount = Number(value.toFixed(2))
-  }
 }
 
 function nettoOf(p: { amount: number; tax: number }) {

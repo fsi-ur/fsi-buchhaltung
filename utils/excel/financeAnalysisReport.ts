@@ -15,6 +15,8 @@ import { ReceiptStatus } from '~/types/receipt'
 import {
   aggregateCashCountBreakdown,
   aggregateCashDiscrepancyBreakdown,
+  aggregateSettlementBreakdown,
+  allocateSettlementAdjustments,
   allocateBankEventRevenue,
   allocateCashDiscrepancies,
   type FinanceAnalysisExportGrouping,
@@ -437,6 +439,7 @@ function buildActualOwnAmountsByCostCentreId(options: FinanceAnalysisReportOptio
 
   allocateBankEventRevenue(options.analysis.bankEventPositions ?? options.analysis.bankStatementPositions, (costCentreId, income) => add(costCentreId, 0, income))
   allocateCashDiscrepancies(options.analysis.cashDiscrepancies, add)
+  allocateSettlementAdjustments(options.analysis.settlementBreakdown, add)
 
   return amounts
 }
@@ -616,6 +619,7 @@ function buildOverviewRows(options: FinanceAnalysisReportOptions) {
   if (hasComparison && comparisonAnalysis) {
     const receiptDifference = Number((summary.receipt_total - comparisonAnalysis.summary.receipt_total).toFixed(2))
     const cashDifference = Number((summary.cash_count_total_difference - comparisonAnalysis.summary.cash_count_total_difference).toFixed(2))
+    const eventBankDifference = Number((summary.event_bank_revenue_total - comparisonAnalysis.summary.event_bank_revenue_total).toFixed(2))
     const invoiceDifference = Number((summary.invoice_total - comparisonAnalysis.summary.invoice_total).toFixed(2))
     const discrepancyDifference = Number((summary.cash_discrepancy_total - comparisonAnalysis.summary.cash_discrepancy_total).toFixed(2))
     const netDifference = Number((summary.net_result - comparisonAnalysis.summary.net_result).toFixed(2))
@@ -641,6 +645,14 @@ function buildOverviewRows(options: FinanceAnalysisReportOptions) {
         currencyCell(comparisonAnalysis.summary.cash_count_total_difference),
         currencyCell(cashDifference, signedCurrencyStyle(cashDifference)),
       ]),
+      ...(summary.event_bank_revenue_count || comparisonAnalysis.summary.event_bank_revenue_count
+        ? [createSpreadsheetRow([
+            { value: t('financeAnalysis.cards.eventBankRevenue'), styleId: 'TextCell' },
+            currencyCell(summary.event_bank_revenue_total),
+            currencyCell(comparisonAnalysis.summary.event_bank_revenue_total),
+            currencyCell(eventBankDifference, signedCurrencyStyle(eventBankDifference)),
+          ])]
+        : []),
       createSpreadsheetRow([
         { value: t('financeAnalysis.cards.invoiceRevenue'), styleId: 'TextCell' },
         currencyCell(summary.invoice_total),
@@ -653,6 +665,19 @@ function buildOverviewRows(options: FinanceAnalysisReportOptions) {
         currencyCell(comparisonAnalysis.summary.cash_discrepancy_total, signedCurrencyStyle(comparisonAnalysis.summary.cash_discrepancy_total)),
         currencyCell(discrepancyDifference, signedCurrencyStyle(discrepancyDifference)),
       ]),
+      ...(summary.settlement_count || comparisonAnalysis.summary.settlement_count
+        ? (() => {
+            const current = Number((summary.settlement_revenue_adjustment_total - summary.settlement_cost_adjustment_total).toFixed(2))
+            const previous = Number((comparisonAnalysis.summary.settlement_revenue_adjustment_total - comparisonAnalysis.summary.settlement_cost_adjustment_total).toFixed(2))
+            const difference = Number((current - previous).toFixed(2))
+            return [createSpreadsheetRow([
+              { value: t('financeAnalysis.cards.settlements'), styleId: 'TextCell' },
+              currencyCell(current, signedCurrencyStyle(current)),
+              currencyCell(previous, signedCurrencyStyle(previous)),
+              currencyCell(difference, signedCurrencyStyle(difference)),
+            ])]
+          })()
+        : []),
       createSpreadsheetRow([
         { value: t('financeAnalysis.cards.netResult'), styleId: 'TextCell' },
         currencyCell(summary.net_result, signedCurrencyStyle(summary.net_result)),
@@ -670,8 +695,17 @@ function buildOverviewRows(options: FinanceAnalysisReportOptions) {
     rows.push(
       createSpreadsheetRow([{ value: t('financeAnalysis.cards.receiptTotal'), styleId: 'TextCell' }, currencyCell(summary.receipt_total, 'CurrencyCell', singleValueMergeAcross)]),
       createSpreadsheetRow([{ value: t('financeAnalysis.cards.cashCountRevenue'), styleId: 'TextCell' }, currencyCell(summary.cash_count_total_difference, 'CurrencyCell', singleValueMergeAcross)]),
+      ...(summary.event_bank_revenue_count
+        ? [createSpreadsheetRow([{ value: t('financeAnalysis.cards.eventBankRevenue'), styleId: 'TextCell' }, currencyCell(summary.event_bank_revenue_total, 'CurrencyCell', singleValueMergeAcross)])]
+        : []),
       createSpreadsheetRow([{ value: t('financeAnalysis.cards.invoiceRevenue'), styleId: 'TextCell' }, currencyCell(summary.invoice_total, 'CurrencyCell', singleValueMergeAcross)]),
       createSpreadsheetRow([{ value: t('financeAnalysis.cards.cashDiscrepancies'), styleId: 'TextCell' }, currencyCell(summary.cash_discrepancy_total, signedCurrencyStyle(summary.cash_discrepancy_total), singleValueMergeAcross)]),
+      ...(summary.settlement_count
+        ? [
+            createSpreadsheetRow([{ value: t('financeAnalysis.cards.settlementRevenueAdjustment'), styleId: 'TextCell' }, currencyCell(summary.settlement_revenue_adjustment_total, signedCurrencyStyle(summary.settlement_revenue_adjustment_total), singleValueMergeAcross)]),
+            createSpreadsheetRow([{ value: t('financeAnalysis.cards.settlementCostAdjustment'), styleId: 'TextCell' }, currencyCell(-summary.settlement_cost_adjustment_total, signedCurrencyStyle(-summary.settlement_cost_adjustment_total), singleValueMergeAcross)]),
+          ]
+        : []),
       createSpreadsheetRow([{ value: t('financeAnalysis.cards.netResult'), styleId: 'TextCell' }, currencyCell(summary.net_result, signedCurrencyStyle(summary.net_result), singleValueMergeAcross)]),
       createSpreadsheetRow([{ value: t('financeAnalysis.cards.entriesReviewed'), styleId: 'TextCell' }, countCell(summary.receipt_count + summary.cash_count_count + summary.invoice_count, 'CountCell', singleValueMergeAcross)]),
     )
@@ -847,6 +881,47 @@ function buildCashDiscrepancyRows(options: FinanceAnalysisReportOptions) {
   ])))
 
   return rows
+}
+
+function buildSettlementOverviewRows(options: FinanceAnalysisReportOptions) {
+  const { t, locale, startDate, endDate, formatDate } = options
+  const headerCells: SpreadsheetCell[] = []
+  if (options.exportGrouping !== 'none') {
+    headerCells.push({
+      value: options.exportGrouping === 'spheres'
+        ? t('financeAnalysis.exportGroupingSpheres')
+        : t('financeAnalysis.exportGroupingCostCentres'),
+      styleId: 'Header',
+    })
+  }
+  if (options.exportSplitByMonth) headerCells.push({ value: t('financeAnalysis.quickMonth'), styleId: 'Header' })
+  headerCells.push(
+    { value: t('financeAnalysis.settlementOverviewRevenue'), styleId: 'Header' },
+    { value: t('financeAnalysis.settlementOverviewCosts'), styleId: 'Header' },
+    { value: t('financeAnalysis.cards.netResult'), styleId: 'Header' },
+  )
+  const groupedRows = aggregateSettlementBreakdown(options.analysis.settlementBreakdown, options.exportGrouping, options.exportSplitByMonth, {
+    unassigned: t('cashCount.discrepancies.assignment.none'),
+    formatGroup: (code, name) => [code, name].filter(Boolean).join(' - '),
+  })
+
+  return [
+    createBandRow(headerCells.length, t('financeAnalysis.settlementOverviewExportTitle'), 'Title', 20),
+    createBandRow(headerCells.length, t('financeAnalysis.periodLabel', { start: formatDate(startDate), end: formatDate(endDate) }), 'Subtitle'),
+    createBandRow(headerCells.length, t('financeAnalysis.settlementOverviewHint'), 'BodyMuted'),
+    createSpreadsheetRow(headerCells),
+    ...groupedRows.map((group) => {
+      const cells: SpreadsheetCell[] = []
+      if (options.exportGrouping !== 'none') cells.push({ value: group.groupLabel, styleId: 'TextCell' })
+      if (options.exportSplitByMonth) cells.push({ value: formatMonthKey(group.monthKey, locale), styleId: 'TextCell' })
+      cells.push(
+        currencyCell(group.revenueAdjustment, signedCurrencyStyle(group.revenueAdjustment)),
+        currencyCell(group.costAdjustment),
+        currencyCell(group.totalAmount, signedCurrencyStyle(group.totalAmount)),
+      )
+      return createSpreadsheetRow(cells)
+    }),
+  ]
 }
 
 function buildCashDiscrepancyOverviewRows(options: FinanceAnalysisReportOptions) {
@@ -1691,6 +1766,11 @@ function buildWorkbook(options: FinanceAnalysisReportOptions) {
     ...(options.exportSplitByMonth ? [92] : []),
     70, 98, 98, 100,
   ]
+  const settlementOverviewColumnWidths = [
+    ...(options.exportGrouping !== 'none' ? [190] : []),
+    ...(options.exportSplitByMonth ? [92] : []),
+    110, 110, 110,
+  ]
   const bankStatementColumnWidths = [86, 120, 84, 96, 132, 190, 96, 132, 160]
   const invoiceColumnWidths = options.includeComparison
     ? [86, 132, 186, 94, 70, 70]
@@ -1767,6 +1847,14 @@ function buildWorkbook(options: FinanceAnalysisReportOptions) {
       rows: buildCashDiscrepancyOverviewRows(options),
       orientation: 'landscape',
     })
+    if (options.analysis.settlementBreakdown.length) {
+      sheets.push({
+        name: options.t('financeAnalysis.settlementOverviewSheet'),
+        columnWidths: scaleColumnWidthsToTotal(settlementOverviewColumnWidths, detailSheetWidth),
+        rows: buildSettlementOverviewRows(options),
+        orientation: 'landscape',
+      })
+    }
   }
 
   if (options.includeBalanceSheet) {

@@ -76,6 +76,7 @@ export default defineEventHandler(async (event): Promise<GetBankStatementRespons
         bsp.counter_account_id,
         bsp.linked_position_id,
         bsp.reimbursement_id,
+        bsp.settlement_transfer_id,
         bsp.amount,
         bsp.notes,
         CASE bsp.position_type
@@ -84,11 +85,13 @@ export default defineEventHandler(async (event): Promise<GetBankStatementRespons
           WHEN 'event'   THEN e.name
           WHEN 'transfer' THEN cfa.name
           WHEN 'reimbursement' THEN CONCAT(rm.first_name, ' ', rm.last_name)
+          WHEN 'settlement' THEN CONCAT(sev.name, ': ', spf.label, ' → ', spt.label)
         END AS label,
         CASE bsp.position_type
           WHEN 'receipt' THEN IFNULL((SELECT SUM(rp2.amount) FROM receipt_positions rp2 WHERE rp2.receipt_id = bsp.receipt_id), 0)
           WHEN 'invoice' THEN IFNULL((SELECT SUM(ip2.quantity * ip2.unit_price * (1 + ip2.tax / 100)) FROM invoice_positions ip2 WHERE ip2.invoice_id = bsp.invoice_id), 0)
           WHEN 'event'   THEN IFNULL((SELECT SUM(ccp2.amount_after - ccp2.amount_before) FROM cash_counts cc2 JOIN cash_count_positions ccp2 ON ccp2.cash_count_id = cc2.id WHERE cc2.event_id = bsp.event_id), 0)
+          WHEN 'settlement' THEN CASE WHEN spt.is_self = 1 THEN st.amount ELSE -st.amount END
           ELSE IFNULL(bsp.amount, 0)
         END AS entity_amount,
         src.amount AS src_amount, src.position_date AS src_date,
@@ -112,6 +115,11 @@ export default defineEventHandler(async (event): Promise<GetBankStatementRespons
       LEFT JOIN finance_accounts cfa2 ON cfa2.id = cbs.account_id
       LEFT JOIN reimbursements reimb ON reimb.id = bsp.reimbursement_id
       LEFT JOIN members rm ON rm.id = reimb.paid_by
+      LEFT JOIN event_settlement_transfers st ON st.id = bsp.settlement_transfer_id
+      LEFT JOIN event_settlement_partners spf ON spf.id = st.from_partner_id
+      LEFT JOIN event_settlement_partners spt ON spt.id = st.to_partner_id
+      LEFT JOIN event_settlements sst ON sst.id = st.settlement_id
+      LEFT JOIN events sev ON sev.id = sst.event_id
       WHERE bsp.bank_statement_id = ?
       ORDER BY bsp.id ASC
     `, [id])
@@ -127,7 +135,8 @@ export default defineEventHandler(async (event): Promise<GetBankStatementRespons
       counter_account_id: toId(p.counter_account_id),
       linked_position_id: toId(p.linked_position_id),
       reimbursement_id: toId(p.reimbursement_id),
-      amount: ['event', 'transfer', 'reimbursement'].includes(p.position_type) ? Number(p.amount ?? 0) : Number(p.entity_amount),
+      settlement_transfer_id: toId(p.settlement_transfer_id),
+      amount: ['event', 'transfer', 'reimbursement', 'settlement'].includes(p.position_type) ? Number(p.amount ?? 0) : Number(p.entity_amount),
       notes: p.notes ? String(p.notes) : null,
       label: String(p.label || ''),
       entity_amount: Number(p.entity_amount),

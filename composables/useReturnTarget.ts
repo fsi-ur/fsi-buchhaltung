@@ -85,7 +85,7 @@ export function useReturnTarget(defaultPage: PageName) {
   function goToReturnTarget(extraMeta?: Record<string, any> | null, target?: PageTarget | null) {
     const resolvedTarget = cloneReturnTarget(target ?? returnTarget.value) ?? buildReturnTarget(defaultPage)
     const safeExtraMeta = isPlainObject(extraMeta) ? extraMeta : undefined
-    setPage(resolvedTarget.page, mergeMeta(resolvedTarget.meta, safeExtraMeta))
+    setPage(resolvedTarget.page, mergeMeta(resolvedTarget.meta, safeExtraMeta), { back: true })
   }
 
   function setPageWithReturnTarget(page: PageName, meta?: Record<string, any> | null, target?: PageTarget | null) {

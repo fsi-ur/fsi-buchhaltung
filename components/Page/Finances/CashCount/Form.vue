@@ -138,30 +138,20 @@
 
           <div v-if="!isRegisterCheck" class="field md:col-span-2 2xl:col-span-1">
             <label class="2xl:hidden">{{ t('cashCount.amountBefore') }}</label>
-            <input
-              type="text"
-              class="input text-right"
-              :value="displayAmount(index, 'amount_before')"
-              inputmode="decimal"
+            <CommonCurrencyInput
+              :model-value="position.amount_before"
               :disabled="disabled"
-              @focus="onAmountFocus($event, index, 'amount_before')"
-              @blur="onAmountBlur(index, 'amount_before')"
-              @input="onAmountInput($event, index, 'amount_before')"
-            >
+              @update:model-value="setAmount(position, 'amount_before', $event)"
+            />
           </div>
 
           <div class="field md:col-span-2 2xl:col-span-1">
             <label class="2xl:hidden">{{ isRegisterCheck ? t('cashCount.amount') : t('cashCount.amountAfter') }}</label>
-            <input
-              type="text"
-              class="input text-right"
-              :value="displayAmount(index, 'amount_after')"
-              inputmode="decimal"
+            <CommonCurrencyInput
+              :model-value="position.amount_after"
               :disabled="disabled"
-              @focus="onAmountFocus($event, index, 'amount_after')"
-              @blur="onAmountBlur(index, 'amount_after')"
-              @input="onAmountInput($event, index, 'amount_after')"
-            >
+              @update:model-value="setAmount(position, 'amount_after', $event)"
+            />
           </div>
 
           <div v-if="!isRegisterCheck" class="field md:col-span-2 2xl:col-span-1">
@@ -240,7 +230,6 @@
 <script setup lang="ts">
 import type { SearchSelectOption } from '~/components/Common/SearchSelect.vue'
 import { useI18n } from '~/composables/useI18n'
-import { focusAndSelectInput, sanitizeCurrencyInput } from '~/composables/useCurrencyInput'
 import { useLocaleFormatters } from '~/composables/useLocaleFormatters'
 import type { FinanceMemberOption } from '~/types/member'
 import type { CreateCashCountBody, CreateCashCountPositionBody } from '~/types/cashCount'
@@ -294,7 +283,6 @@ const eventQuery = ref('')
 const countedByFirstQuery = ref('')
 const countedBySecondQuery = ref('')
 const checkedByQuery = ref('')
-const focusedAmountField = ref<{ index: number, field: AmountField } | null>(null)
 
 const positionGridClass = computed(() => isRegisterCheck.value
   ? '2xl:grid-cols-[7rem_1fr_2fr]'
@@ -469,13 +457,6 @@ function addPosition() {
 
 function removePosition(index: number) {
   form.value.positions.splice(index, 1)
-  if (focusedAmountField.value?.index === index) focusedAmountField.value = null
-  if (focusedAmountField.value && focusedAmountField.value.index > index) {
-    focusedAmountField.value = {
-      ...focusedAmountField.value,
-      index: focusedAmountField.value.index - 1,
-    }
-  }
 }
 
 function positionDifference(position: CreateCashCountPositionBody) {
@@ -516,47 +497,9 @@ function onRegisterNumberBlur(index: number) {
     : nextRegisterNumber()
 }
 
-function isAmountFocused(index: number, field: AmountField) {
-  return focusedAmountField.value?.index === index && focusedAmountField.value?.field === field
-}
-
-function displayAmount(index: number, field: AmountField) {
-  const position = form.value.positions[index]
-  if (!position) return ''
-
-  const value = position[field]
-  if (isAmountFocused(index, field)) return value !== null && value !== undefined ? String(value) : ''
-  if (value === null || value === undefined) return ''
-
-  return formatCurrency(Number(value))
-}
-
-function onAmountFocus(event: FocusEvent, index: number, field: AmountField) {
-  focusedAmountField.value = { index, field }
-  focusAndSelectInput(event)
-}
-
-function onAmountInput(event: Event, index: number, field: AmountField) {
-  const value = sanitizeCurrencyInput((event.target as HTMLInputElement).value)
-  const parsed = parseFloat(value)
-  const position = form.value.positions[index]
-  if (!position) return
-
-  position[field] = Number.isNaN(parsed) ? 0 : parsed
-  if (isRegisterCheck.value) position.amount_before = position.amount_after
-  ;(event.target as HTMLInputElement).value = value
-}
-
-function onAmountBlur(index: number, field: AmountField) {
-  if (isAmountFocused(index, field)) focusedAmountField.value = null
-
-  const position = form.value.positions[index]
-  if (!position) return
-
-  const value = position[field]
-  if (value !== null && value !== undefined) {
-    position[field] = Number(Number(value).toFixed(2))
-  }
+function setAmount(position: CreateCashCountPositionBody, field: AmountField, amount: number) {
+  position[field] = amount
+  // A register check has a single amount: the count before equals the count after.
   if (isRegisterCheck.value) position.amount_before = position.amount_after
 }
 

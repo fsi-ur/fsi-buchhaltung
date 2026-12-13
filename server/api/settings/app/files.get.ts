@@ -109,7 +109,7 @@ export default defineEventHandler(async (event) => {
     const date = await appTodayLocalDate()
 
     setHeader(event, 'Content-Type', 'application/x-tar')
-    setHeader(event, 'Content-Disposition', `attachment; filename="fsi-buchhaltung-files-${date}.tar"`)
+    setHeader(event, 'Content-Disposition', `attachment; filename="buchhaltung-files-${date}.tar"`)
     setHeader(event, 'Cache-Control', 'no-store')
 
     return sendStream(event, Readable.from(tarArchiveStream(files)))

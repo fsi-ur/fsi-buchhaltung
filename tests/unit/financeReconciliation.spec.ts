@@ -29,7 +29,7 @@ function row(type: FinanceLiquidityRow['type'], date: string, totalBalance: numb
 function bridgeSum(result: FinanceAnalysisReconciliation) {
   return Number((
     result.net_result + result.receipt_timing + result.invoice_timing
-    + result.event_difference + result.discrepancy_difference + result.other
+    + result.event_difference + result.discrepancy_difference + result.settlement_difference + result.other
   ).toFixed(2))
 }
 
@@ -116,5 +116,16 @@ describe('buildFinanceReconciliation', () => {
 
     expect(result).toMatchObject({ other: 0.03, has_cost_centre_filter: true })
     expect(bridgeSum(result)).toBe(80.03)
+  })
+
+  it('matches a paid partner settlement with its adjustments, and shows an open one', () => {
+    // PT-Party: the result books −489.14 revenue and −130.01 costs (net −359.13); we transfer 359.13.
+    const booked = { netResult: -359.13, receiptTotal: 0, invoiceTotal: 0, eventRevenueTotal: 0, discrepancyTotal: 0, settlementTotal: -359.13 }
+    const paid = buildFinanceReconciliation([row('bankSettlement', '2026-11-10', -359.13)], ...PERIOD, booked, -359.13, false)
+    expect(paid).toMatchObject({ settlement_difference: 0, other: 0 })
+
+    const open = buildFinanceReconciliation([], ...PERIOD, booked, 0, false)
+    expect(open.settlement_difference).toBe(359.13)
+    expect(bridgeSum(open)).toBe(0)
   })
 })

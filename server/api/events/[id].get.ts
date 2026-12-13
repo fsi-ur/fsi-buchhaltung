@@ -29,10 +29,11 @@ export default defineEventHandler(async (event): Promise<GetEventResponse> => {
   if (!eventId) return { ok: false, error: 'Invalid event id' }
 
   try {
-    const rows = await query<EventRow[]>(
-      `SELECT id, name, starts_at, ends_at, location, expected_guests
-       FROM events
-       WHERE id = ?
+    const rows = await query<Array<EventRow & { is_joint_event: number, settlement_status: string | null }>>(
+      `SELECT e.id, e.name, e.starts_at, e.ends_at, e.location, e.expected_guests, e.is_joint_event, es.status AS settlement_status
+       FROM events e
+       LEFT JOIN event_settlements es ON es.event_id = e.id
+       WHERE e.id = ?
        LIMIT 1`,
       [eventId],
     )
@@ -58,6 +59,8 @@ export default defineEventHandler(async (event): Promise<GetEventResponse> => {
         ends_at: String(existing.ends_at),
         location: existing.location != null ? String(existing.location) : null,
         expected_guests: existing.expected_guests != null ? Number(existing.expected_guests) : null,
+        is_joint_event: Boolean(Number(existing.is_joint_event)),
+        settlement_status: existing.settlement_status === 'final' ? 'final' : existing.settlement_status === 'draft' ? 'draft' : null,
         member_organizers: relations.memberOrganizers.get(eventId) ?? [],
         subdivision_organizers: relations.subdivisionOrganizers.get(eventId) ?? [],
         cost_centre_splits: relations.costCentreSplits.get(eventId) ?? [],

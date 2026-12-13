@@ -31,10 +31,11 @@ export default defineEventHandler(async (event): Promise<GetEventsResponse> => {
 
   try {
     const [rows, organizerEventIds] = await Promise.all([
-      query<EventRow[]>(
-        `SELECT id, name, starts_at, ends_at, location, expected_guests
-         FROM events
-         ORDER BY starts_at DESC, ends_at DESC, name ASC`,
+      query<Array<EventRow & { is_joint_event: number, settlement_status: string | null }>>(
+        `SELECT e.id, e.name, e.starts_at, e.ends_at, e.location, e.expected_guests, e.is_joint_event, es.status AS settlement_status
+         FROM events e
+         LEFT JOIN event_settlements es ON es.event_id = e.id
+         ORDER BY e.starts_at DESC, e.ends_at DESC, e.name ASC`,
       ),
       canOpenAll ? Promise.resolve([]) : getOrganizerEventIds(current.user.id),
     ])
@@ -53,6 +54,8 @@ export default defineEventHandler(async (event): Promise<GetEventsResponse> => {
         ends_at: String(row.ends_at),
         location: row.location != null ? String(row.location) : null,
         expected_guests: row.expected_guests != null ? Number(row.expected_guests) : null,
+        is_joint_event: Boolean(Number(row.is_joint_event)),
+        settlement_status: row.settlement_status === 'final' ? 'final' : row.settlement_status === 'draft' ? 'draft' : null,
         member_organizers: relations.memberOrganizers.get(Number(row.id)) ?? [],
         subdivision_organizers: relations.subdivisionOrganizers.get(Number(row.id)) ?? [],
         cost_centre_splits: relations.costCentreSplits.get(Number(row.id)) ?? [],

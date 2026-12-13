@@ -19,6 +19,8 @@ const SCOPE_PERMISSIONS: Record<AttachmentScope, PermissionKey> = {
   notification: 'notifications.send',
   notification_template: 'settings.notifications.manage',
   wiki_article: 'wiki.edit',
+  // Partner receipts and a partner's original document of a joint-event settlement.
+  event_settlement: 'settlements.edit',
 }
 
 async function mayUpload(event: H3Event, user: User, scope: AttachmentScope, entityId: number | null) {

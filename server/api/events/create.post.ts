@@ -40,14 +40,15 @@ export default defineEventHandler(async (event): Promise<CreateEventResponse> =>
       if (relationError) return { ok: false, error: relationError }
 
       const result: any = await query(
-        `INSERT INTO events (name, starts_at, ends_at, location, expected_guests)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO events (name, starts_at, ends_at, location, expected_guests, is_joint_event)
+         VALUES (?, ?, ?, ?, ?, ?)`,
         [
           body.name,
           body.starts_at,
           body.ends_at,
           body.location,
           body.expected_guests,
+          body.is_joint_event ? 1 : 0,
         ],
         conn,
       )

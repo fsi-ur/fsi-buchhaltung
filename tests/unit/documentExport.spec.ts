@@ -1,5 +1,5 @@
 import { inflateRawSync } from 'zlib'
-import { degrees, PDFArray, PDFDict, PDFDocument, PDFName, PDFRef } from 'pdf-lib'
+import { decodePDFRawStream, PDFRawStream, degrees, PDFArray, PDFDict, PDFDocument, PDFName, PDFRef } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import {
   buildDocumentExportZip,
@@ -224,6 +224,21 @@ describe('buildMergedDocumentExportPdf', () => {
     // 2 PDF pages + 1 image page + 3 single-page placeholders (no file, corrupt PDF, corrupt image)
     expect(withoutCover.getPageCount()).toBe(6)
     expect(withCover.getPageCount()).toBe(7)
+  })
+
+  it('prints the number a record has elsewhere on each of its pages', async () => {
+    const numbered = [
+      item({ id: 1, number: '2.1', file: { original_name: 'a.pdf', mime_type: 'application/pdf', data: await pdfWithPages(2) } }),
+      item({ id: 2, file: { original_name: 'b.png', mime_type: 'image/png', data: PNG_1X1 } }),
+    ]
+    const merged = await PDFDocument.load(await buildMergedDocumentExportPdf({ source, items: numbered, includeCover: false, context }))
+    const stamp = Buffer.from('Beleg 2.1').toString('hex').toUpperCase()
+    const stamped = merged.getPages().map((page) => {
+      const contents = page.node.normalizedEntries().Contents
+      return (contents?.asArray() ?? []).map(ref => merged.context.lookup(ref)).some(stream =>
+        stream instanceof PDFRawStream && Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1').includes(stamp))
+    })
+    expect(stamped).toEqual([true, true, false])
   })
 
   it('puts every page on upright A4 portrait, whatever the source size or rotation', async () => {

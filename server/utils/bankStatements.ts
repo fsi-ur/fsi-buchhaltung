@@ -6,7 +6,7 @@ import { query } from '~/server/utils/db'
 import { isLocalDate, normalizeLocalDateTime } from '~/shared/time'
 import { BANK_FEATURES_DISABLED, hasActiveFinanceAccount, validateBookableAccount } from '~/server/utils/financeAccounts'
 
-export const BANK_POSITION_TYPES = ['receipt', 'invoice', 'event', 'transfer', 'reimbursement'] as const
+export const BANK_POSITION_TYPES = ['receipt', 'invoice', 'event', 'transfer', 'reimbursement', 'settlement'] as const
 
 /**
  * The INSERT/UPDATE column list of bank_statement_positions (besides bank_statement_id / id) and
@@ -14,7 +14,7 @@ export const BANK_POSITION_TYPES = ['receipt', 'invoice', 'event', 'transfer', '
  */
 export const BANK_POSITION_COLUMNS = [
   'position_type', 'position_date', 'receipt_id', 'invoice_id', 'event_id',
-  'counter_account_id', 'linked_position_id', 'reimbursement_id', 'amount', 'notes',
+  'counter_account_id', 'linked_position_id', 'reimbursement_id', 'settlement_transfer_id', 'amount', 'notes',
 ] as const
 
 export function bankPositionValues(position: CreateBankStatementPositionBody) {
@@ -27,6 +27,7 @@ export function bankPositionValues(position: CreateBankStatementPositionBody) {
     position.counter_account_id,
     position.linked_position_id ?? null,
     position.reimbursement_id ?? null,
+    position.settlement_transfer_id ?? null,
     position.amount,
     position.notes,
   ]
@@ -38,7 +39,7 @@ export function normalizeBankStatementPosition(
   const type = (BANK_POSITION_TYPES as readonly string[]).includes(position.position_type as any)
     ? position.position_type
     : 'receipt'
-  const hasAmount = type === 'event' || type === 'transfer' || type === 'reimbursement'
+  const hasAmount = type === 'event' || type === 'transfer' || type === 'reimbursement' || type === 'settlement'
 
   return {
     id: position.id ? Number(position.id) : undefined,
@@ -51,6 +52,7 @@ export function normalizeBankStatementPosition(
     // A transfer with a link confirms the one entered on the other account's statement.
     linked_position_id: type === 'transfer' ? (Number(position.linked_position_id) || null) : null,
     reimbursement_id: type === 'reimbursement' ? (Number(position.reimbursement_id) || null) : null,
+    settlement_transfer_id: type === 'settlement' ? (Number(position.settlement_transfer_id) || null) : null,
     amount: hasAmount ? Number(Number(position.amount || 0).toFixed(2)) : null,
     notes: position.notes?.trim() || null,
   }
@@ -94,12 +96,18 @@ export function validateBankStatementBody(body: ReturnType<typeof normalizeBankS
       if (!position.reimbursement_id) return 'Jede Erstattungsposition muss eine Erstattung referenzieren.'
       if (!Number.isFinite(position.amount) || !position.amount) return 'Jede Erstattungsposition braucht einen Betrag ungleich 0.'
     }
+    if (position.position_type === 'settlement') {
+      if (!position.settlement_transfer_id) return 'Jede Ausgleichszahlung muss eine Zahlung aus einer Partner-Abrechnung referenzieren.'
+      if (!Number.isFinite(position.amount) || !position.amount) return 'Jede Ausgleichszahlung braucht einen Betrag ungleich 0.'
+    }
   }
 
   const linked = body.positions.map(p => p.linked_position_id).filter(Boolean)
   if (new Set(linked).size !== linked.length) return 'Eine Umbuchung kann nur einmal bestätigt werden.'
   const reimbursements = body.positions.map(p => p.reimbursement_id).filter(Boolean)
   if (new Set(reimbursements).size !== reimbursements.length) return 'Eine Erstattung kann nur einmal bestätigt werden.'
+  const settlementTransfers = body.positions.map(p => p.settlement_transfer_id).filter(Boolean)
+  if (new Set(settlementTransfers).size !== settlementTransfers.length) return 'Eine Ausgleichszahlung kann nur einmal verbucht werden.'
 
   return null
 }
@@ -297,6 +305,34 @@ async function validateConfirmations(
         conn,
       )
       if (other) return 'Die Erstattung ist bereits auf einem anderen Kontoauszug bestätigt.'
+    }
+
+    if (position.position_type === 'settlement') {
+      const [transfer] = await query<any[]>(
+        `SELECT t.id, t.method, t.settled_on, pf.is_self AS from_self, pt.is_self AS to_self
+         FROM event_settlement_transfers t
+         INNER JOIN event_settlement_partners pf ON pf.id = t.from_partner_id
+         INNER JOIN event_settlement_partners pt ON pt.id = t.to_partner_id
+         WHERE t.id = ? LIMIT 1`,
+        [position.settlement_transfer_id],
+        conn,
+      )
+      if (!transfer) return 'Die Ausgleichszahlung existiert nicht.'
+      if (transfer.method === 'cash') return 'Nur Ausgleichszahlungen per Überweisung können auf einem Kontoauszug verbucht werden.'
+      if (transfer.settled_on) return 'Die Ausgleichszahlung ist bereits als bar übergeben erfasst.'
+      const weReceive = Number(transfer.to_self) === 1
+      if (!weReceive && Number(transfer.from_self) !== 1) return 'Nur Ausgleichszahlungen von oder an uns können auf einem Kontoauszug verbucht werden.'
+      if ((position.amount ?? 0) > 0 !== weReceive) {
+        return weReceive
+          ? 'Eine Ausgleichszahlung an uns ist ein Zahlungseingang – der Betrag muss positiv sein.'
+          : 'Eine Ausgleichszahlung von uns ist ein Zahlungsausgang – der Betrag muss negativ sein.'
+      }
+      const [other] = await query<any[]>(
+        `SELECT id FROM bank_statement_positions WHERE settlement_transfer_id = ? AND bank_statement_id <> ? LIMIT 1`,
+        [position.settlement_transfer_id, statementId],
+        conn,
+      )
+      if (other) return 'Die Ausgleichszahlung ist bereits auf einem anderen Kontoauszug verbucht.'
     }
   }
 

@@ -1,4 +1,4 @@
-# FSi Portal
+# Vereinsportal
 
 ## Cash register connection (Kassensystem)
 
